@@ -234,12 +234,16 @@ Route::middleware(['auth', 'check.user.active'])->prefix('admin')->name('admin.'
             Route::post('instances/sync', [EvolutionInstanceController::class, 'sync'])->name('instances.sync');
             Route::post('instances/register-manual', [EvolutionInstanceController::class, 'registerManual'])->name('instances.register-manual');
             Route::post('instances/register-bulk', [EvolutionInstanceController::class, 'registerBulk'])->name('instances.register-bulk');
-            Route::get('instances/{instance}/connect', [EvolutionInstanceController::class, 'connect'])->name('instances.connect');
-            Route::get('instances/{instance}/qr', [EvolutionInstanceController::class, 'fetchQr'])->name('instances.qr');
-            Route::get('instances/{instance}/status', [EvolutionInstanceController::class, 'status'])->name('instances.status');
-            Route::post('instances/{instance}/set-default', [EvolutionInstanceController::class, 'setDefault'])->name('instances.set-default');
-            Route::post('instances/{instance}/toggle-rotation', [EvolutionInstanceController::class, 'toggleRotation'])->name('instances.toggle-rotation');
-            Route::delete('instances/{instance}', [EvolutionInstanceController::class, 'destroy'])->name('instances.destroy');
+            Route::get('instances/{instanceName}/connect', [EvolutionInstanceController::class, 'connect'])->name('instances.connect');
+            Route::get('instances/{instanceName}/qr', [EvolutionInstanceController::class, 'fetchQr'])->name('instances.qr');
+            Route::get('instances/{instanceName}/status', [EvolutionInstanceController::class, 'status'])->name('instances.status');
+            Route::post('instances/{instanceName}/set-default', [EvolutionInstanceController::class, 'setDefault'])->name('instances.set-default');
+            Route::post('instances/{instanceName}/toggle-rotation', [EvolutionInstanceController::class, 'toggleRotation'])->name('instances.toggle-rotation');
+            Route::post('instances/{instanceName}/restart', [EvolutionInstanceController::class, 'restart'])->name('instances.restart');
+            Route::post('instances/{instanceName}/logout', [EvolutionInstanceController::class, 'logout'])->name('instances.logout');
+            Route::delete('instances/{instanceName}', [EvolutionInstanceController::class, 'destroy'])->name('instances.destroy');
+            // Allow spaces and special chars in Evolution instance names
+            Route::pattern('instanceName', '[^/]+');
 
             Route::get('send/text', [EvolutionSendController::class, 'textForm'])->name('send.text');
             Route::post('send/text', [EvolutionSendController::class, 'sendText'])->name('send.text.store');

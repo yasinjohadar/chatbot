@@ -48,8 +48,9 @@ class EvolutionInstanceController extends Controller
         ]);
 
         $existing = $this->settingsService->getSettings();
+        $baseUrl = trim((string) ($request->input('evolution_base_url') ?: ($existing['evolution_base_url'] ?? '')));
         $config = [
-            'base_url' => $request->input('evolution_base_url') ?: ($existing['evolution_base_url'] ?? ''),
+            'base_url' => rtrim($baseUrl, '/'),
             'api_key' => $request->input('evolution_api_key') ?: ($existing['evolution_api_key'] ?? ''),
             'instance_name' => trim((string) $request->input('instance_name')),
         ];
@@ -62,8 +63,10 @@ class EvolutionInstanceController extends Controller
     public function saveConnection(Request $request): RedirectResponse
     {
         $validated = $request->validate([
-            'evolution_base_url' => ['required', 'string', 'max:500'],
+            'evolution_base_url' => ['required', 'string', 'max:500', 'regex:/^https?:\\/\\//i'],
             'evolution_api_key' => ['nullable', 'string', 'max:500'],
+        ], [
+            'evolution_base_url.regex' => 'رابط Evolution API يجب أن يبدأ بـ http:// أو https://',
         ]);
 
         $existing = $this->settingsService->getSettings();
@@ -83,30 +86,58 @@ class EvolutionInstanceController extends Controller
 
     public function registerManual(Request $request): RedirectResponse
     {
+        if (trim((string) $request->input('evolution_base_url', '')) === '') {
+            $request->merge(['evolution_base_url' => null]);
+        }
+
         $validated = $request->validate([
             'instance_name' => ['required', 'string', 'max:150'],
             'label' => ['nullable', 'string', 'max:150'],
-            'evolution_base_url' => ['nullable', 'string', 'max:500'],
+            'evolution_base_url' => ['nullable', 'string', 'max:500', 'regex:/^https?:\\/\\//i'],
             'evolution_api_key' => ['nullable', 'string', 'max:500'],
             'verify_connection' => ['nullable', 'boolean'],
             'set_as_default' => ['nullable', 'boolean'],
+            'open_qr' => ['nullable', 'boolean'],
+        ], [
+            'evolution_base_url.regex' => 'رابط Evolution API يجب أن يبدأ بـ http:// أو https:// (وليس بريداً إلكترونياً).',
         ]);
 
         try {
+            $baseUrl = trim((string) ($validated['evolution_base_url'] ?? ''));
+            $apiKey = trim((string) ($validated['evolution_api_key'] ?? ''));
+
+            // Persist shared credentials so QR/connect and auto-reply can use them.
+            if ($baseUrl !== '' || $apiKey !== '') {
+                $existing = $this->settingsService->getSettings();
+                $this->settingsService->updateSettings([
+                    'evolution_base_url' => $baseUrl !== '' ? rtrim($baseUrl, '/') : ($existing['evolution_base_url'] ?? ''),
+                    'evolution_api_key' => $apiKey !== '' ? $apiKey : ($existing['evolution_api_key'] ?? ''),
+                    'whatsapp_enabled' => '1',
+                    'whatsapp_provider' => 'evolution',
+                ]);
+            }
+
+            if (! $this->evolutionService->hasGlobalCredentials() && $baseUrl === '' && $apiKey === '') {
+                return back()->with('error', 'احفظ رابط Evolution API ومفتاح API أولاً (في النموذج أو الإعدادات العامة).');
+            }
+
             $instance = $this->evolutionService->registerManualInstance([
                 'instance_name' => $validated['instance_name'],
                 'label' => $validated['label'] ?? null,
-                'evolution_base_url' => $validated['evolution_base_url'] ?? null,
-                'evolution_api_key' => $validated['evolution_api_key'] ?? null,
-                'verify' => $request->boolean('verify_connection'),
-                'set_as_default' => false,
+                'evolution_base_url' => $baseUrl !== '' ? $baseUrl : null,
+                'evolution_api_key' => $apiKey !== '' ? $apiKey : null,
+                'ensure_remote' => true,
+                'verify' => true,
+                'set_as_default' => $request->boolean('set_as_default'),
             ]);
 
-            $message = 'تمت إضافة Instance «'.$instance->instance_name.'» إلى القائمة. عيّن الافتراضي من الجدول أدناه عند الحاجة.';
+            $message = 'تمت إضافة Instance «'.$instance->instance_name.'». امسح QR لتفعيل واتساب.';
 
-            return back()->with('success', $message);
+            return redirect()
+                ->route('admin.evolution-api.instances.connect', ['instanceName' => $instance->instance_name])
+                ->with('success', $message);
         } catch (Throwable $e) {
-            return back()->with('error', EvolutionApiException::resolveUserMessage($e));
+            return back()->with('error', EvolutionApiException::resolveUserMessage($e))->withInput();
         }
     }
 
@@ -151,6 +182,12 @@ class EvolutionInstanceController extends Controller
     public function fetchQr(string $instanceName): JsonResponse
     {
         try {
+            try {
+                $this->evolutionService->ensureRemoteInstance($instanceName);
+            } catch (Throwable) {
+                // connect may still work if instance already exists
+            }
+
             $response = $this->evolutionService->clientFor(null, $instanceName)->connectInstance($instanceName);
             $qr = $response['base64'] ?? $response['qrcode']['base64'] ?? $response['code'] ?? null;
 
@@ -165,6 +202,7 @@ class EvolutionInstanceController extends Controller
                 'success' => true,
                 'qr' => $qr,
                 'raw' => $response,
+                'message' => $qr ? null : 'لم يُرجَع رمز QR. تأكد أن الـ Instance موجود وغير متصل مسبقاً.',
             ]);
         } catch (Throwable $e) {
             return response()->json([
@@ -205,15 +243,11 @@ class EvolutionInstanceController extends Controller
         $instanceName = trim($validated['instanceName']);
 
         try {
-            $this->evolutionService->clientFor(null, $instanceName)->createInstance([
-                'instanceName' => $instanceName,
-                'integration' => 'WHATSAPP-BAILEYS',
-                'qrcode' => true,
-            ]);
+            $this->evolutionService->ensureRemoteInstance($instanceName);
 
             $this->evolutionService->registerManualInstance([
                 'instance_name' => $instanceName,
-                'verify' => false,
+                'verify' => true,
                 'set_as_default' => $request->boolean('set_as_default'),
             ]);
 
@@ -228,6 +262,19 @@ class EvolutionInstanceController extends Controller
                 ->route('admin.evolution-api.instances.connect', ['instanceName' => $instanceName])
                 ->with('success', $message);
         } catch (Throwable $e) {
+            $msg = strtolower($e->getMessage());
+            if (str_contains($msg, 'already') || str_contains($msg, 'exist')) {
+                $this->evolutionService->registerManualInstance([
+                    'instance_name' => $instanceName,
+                    'verify' => true,
+                    'set_as_default' => $request->boolean('set_as_default'),
+                ]);
+
+                return redirect()
+                    ->route('admin.evolution-api.instances.connect', ['instanceName' => $instanceName])
+                    ->with('success', 'Instance «'.$instanceName.'» موجود مسبقاً. امسح QR إن لزم.');
+            }
+
             return $this->evolutionErrorRedirect($e);
         }
     }

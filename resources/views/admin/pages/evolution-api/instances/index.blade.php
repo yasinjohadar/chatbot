@@ -77,9 +77,11 @@
                             <span class="input-group-text"><i class="ri-global-line"></i></span>
                             <input type="url" name="evolution_base_url" id="evo_inst_base_url" class="form-control"
                                    value="{{ old('evolution_base_url', $settings['evolution_base_url'] ?? '') }}"
-                                   placeholder="https://whatsapp.cloudsoft.com">
+                                   placeholder="https://whatsapp.cloudsoft.com"
+                                   pattern="https?://.*"
+                                   title="يجب أن يبدأ الرابط بـ http:// أو https://">
                         </div>
-                        <div class="form-text">اتركه كما في الإعدادات إن كان نفس السيرفر لكل الأرقام.</div>
+                        <div class="form-text">رابط سيرفر Evolution فقط (مثل https://...) — ليس بريداً إلكترونياً.</div>
                     </div>
 
                     <div class="col-md-6">
@@ -330,7 +332,13 @@
                     instance_name: name,
                 }),
             });
-            const data = await res.json();
+            let data = {};
+            try { data = await res.json(); } catch (_) {}
+            if (!res.ok && !data.message) {
+                const firstError = data.errors ? Object.values(data.errors).flat()[0] : null;
+                window.evoShowInlineAlert(out, firstError || ('خطأ ' + res.status), 'danger');
+                return;
+            }
             window.evoShowInlineAlert(out, data.message || 'تم', data.success ? 'success' : 'danger');
         } catch (e) {
             window.evoShowInlineAlert(out, 'خطأ: ' + e.message, 'danger');

@@ -200,6 +200,10 @@ class EvolutionService
 
         $instance->save();
 
+        if (! empty($data['ensure_remote']) && ($instance->hasCustomCredentials() || $this->hasGlobalCredentials())) {
+            $this->ensureRemoteInstance($instance->instance_name);
+        }
+
         if (! empty($data['verify']) && ($instance->hasCustomCredentials() || $this->hasGlobalCredentials())) {
             try {
                 $this->refreshInstanceFromApi($instance);
@@ -213,6 +217,30 @@ class EvolutionService
         }
 
         return $instance->fresh();
+    }
+
+    /**
+     * Create the instance on Evolution if it does not exist yet.
+     */
+    public function ensureRemoteInstance(string $instanceName): void
+    {
+        $client = $this->clientFor(null, $instanceName);
+
+        try {
+            $client->getConnectionState($instanceName);
+
+            return;
+        } catch (\Throwable $e) {
+            if (! EvolutionApiException::isNotFound($e)) {
+                throw $e;
+            }
+        }
+
+        $client->createInstance([
+            'instanceName' => $instanceName,
+            'integration' => 'WHATSAPP-BAILEYS',
+            'qrcode' => true,
+        ]);
     }
 
     public function assignDefaultInstance(string $instanceName): void

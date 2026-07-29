@@ -59,28 +59,84 @@ class EvolutionApiProvider implements WhatsAppProviderService
     public function testConnection(): array
     {
         try {
+            $baseUrl = rtrim(trim((string) ($this->client->getBaseUrl())), '/');
+            $apiKey = $this->client->getApiKey();
+
+            if ($baseUrl === '' || $apiKey === '') {
+                return [
+                    'success' => false,
+                    'message' => 'أدخل رابط Evolution API (مثل https://...) ومفتاح API ثم حاول مجدداً.',
+                ];
+            }
+
+            if (! preg_match('#^https?://#i', $baseUrl)) {
+                return [
+                    'success' => false,
+                    'message' => 'رابط Evolution API غير صالح. يجب أن يبدأ بـ http:// أو https:// (وليس بريداً إلكترونياً).',
+                ];
+            }
+
             if ($this->instanceName === '') {
                 return ['success' => false, 'message' => 'اسم Instance مطلوب.'];
             }
 
-            $info = $this->client->getInformation();
-            $state = $this->client->getConnectionState($this->instanceName);
-            $isOpen = ($state['instance']['state'] ?? $state['state'] ?? '') === 'open';
+            $version = null;
+            try {
+                $info = $this->client->getInformation();
+                $version = $info['version'] ?? $info['status'] ?? null;
+            } catch (\Throwable) {
+                // Some Evolution installs do not expose GET / — continue with instance checks.
+            }
+
+            $apiReachable = $version !== null;
+            if (! $apiReachable) {
+                try {
+                    $this->client->fetchInstances();
+                    $apiReachable = true;
+                } catch (\Throwable $e) {
+                    return [
+                        'success' => false,
+                        'message' => 'فشل الاتصال: '.\App\Services\WhatsApp\Evolution\EvolutionApiException::resolveUserMessage($e),
+                    ];
+                }
+            }
+
+            try {
+                $state = $this->client->getConnectionState($this->instanceName);
+            } catch (\Throwable $e) {
+                if (\App\Services\WhatsApp\Evolution\EvolutionApiException::isNotFound($e)) {
+                    return [
+                        'success' => false,
+                        'message' => 'السيرفر يستجيب، لكن Instance «'.$this->instanceName.'» غير موجود على Evolution. أنشئه من «إنشاء جديد + QR» أو تأكد من الاسم حرفياً.',
+                        'data' => ['version' => $version, 'missing_instance' => true],
+                    ];
+                }
+
+                return [
+                    'success' => false,
+                    'message' => 'فشل الاتصال: '.\App\Services\WhatsApp\Evolution\EvolutionApiException::resolveUserMessage($e),
+                ];
+            }
+
+            $rawState = $state['instance']['state'] ?? $state['state'] ?? '';
+            $isOpen = strtolower((string) $rawState) === 'open';
 
             return [
                 'success' => true,
                 'message' => $isOpen
-                    ? 'Evolution API متصل — Instance «' . $this->instanceName . '» نشط'
-                    : 'Evolution API يعمل لكن Instance غير متصل. اربط الجهاز من لوحة Evolution.',
+                    ? 'Evolution API متصل — Instance «'.$this->instanceName.'» نشط (open).'
+                    : 'Evolution API يعمل، لكن Instance «'.$this->instanceName.'» حالته «'.($rawState ?: 'close').'». اربطه عبر QR لتفعيله.',
                 'data' => [
-                    'version' => $info['version'] ?? null,
+                    'version' => $version,
                     'connection' => $state,
+                    'state' => $rawState,
+                    'needs_qr' => ! $isOpen,
                 ],
             ];
         } catch (\Throwable $e) {
             return [
                 'success' => false,
-                'message' => 'فشل الاتصال: ' . $e->getMessage(),
+                'message' => 'فشل الاتصال: '.$e->getMessage(),
             ];
         }
     }

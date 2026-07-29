@@ -75,8 +75,11 @@
                                 <input type="url" name="evolution_base_url" id="evolution_base_url"
                                        class="form-control @error('evolution_base_url') is-invalid @enderror"
                                        value="{{ old('evolution_base_url', $settings['evolution_base_url'] ?? '') }}" required
-                                       placeholder="http://evo-xxxx.sslip.io">
+                                       pattern="https?://.*"
+                                       title="يجب أن يبدأ بـ http:// أو https://"
+                                       placeholder="https://your-evolution-server.com">
                             </div>
+                            <div class="form-text">عنوان سيرفر Evolution API فقط — ليس إيميل الأدمن ولا رابط لوحة هذه المنصة.</div>
                             @error('evolution_base_url')<div class="text-danger small mt-1">{{ $message }}</div>@enderror
                         </div>
 
@@ -226,7 +229,13 @@
                     evolution_instance_name: document.getElementById('evolution_instance_name').value,
                 }),
             });
-            const data = await res.json();
+            let data = {};
+            try { data = await res.json(); } catch (_) {}
+            if (!res.ok && !data.message) {
+                const firstError = data.errors ? Object.values(data.errors).flat()[0] : null;
+                window.evoShowInlineAlert(out, firstError || ('خطأ ' + res.status), 'danger');
+                return;
+            }
             window.evoShowInlineAlert(out, data.message || 'تم', data.success ? 'success' : 'danger');
         } catch (e) {
             window.evoShowInlineAlert(out, 'خطأ: ' + e.message, 'danger');

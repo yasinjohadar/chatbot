@@ -52,12 +52,14 @@ class EvolutionSettingsController extends Controller
     public function update(Request $request): RedirectResponse
     {
         $validated = $request->validate([
-            'evolution_base_url' => ['required', 'string', 'max:500'],
+            'evolution_base_url' => ['required', 'string', 'max:500', 'regex:/^https?:\\/\\//i'],
             'evolution_api_key' => ['nullable', 'string', 'max:500'],
             'evolution_instance_name' => ['required', 'string', 'max:150'],
             'evolution_rotation_enabled' => ['nullable', 'boolean'],
             'evolution_webhook_secret' => ['nullable', 'string', 'max:500'],
             'whatsapp_provider' => ['nullable', 'string', 'in:evolution'],
+        ], [
+            'evolution_base_url.regex' => 'رابط Evolution API يجب أن يبدأ بـ http:// أو https://',
         ]);
 
         $existing = $this->settingsService->getSettings();
@@ -70,7 +72,7 @@ class EvolutionSettingsController extends Controller
         }
 
         $this->settingsService->updateSettings([
-            'evolution_base_url' => $validated['evolution_base_url'],
+            'evolution_base_url' => rtrim(trim($validated['evolution_base_url']), '/'),
             'evolution_api_key' => $validated['evolution_api_key'],
             'evolution_instance_name' => $validated['evolution_instance_name'],
             'evolution_rotation_enabled' => $request->boolean('evolution_rotation_enabled') ? '1' : '0',

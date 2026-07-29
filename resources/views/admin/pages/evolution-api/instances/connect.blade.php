@@ -51,26 +51,44 @@
     const msgEl = document.getElementById('qr-status-msg');
 
     document.getElementById('fetch-qr').addEventListener('click', async () => {
-        const res = await fetch(qrUrl, { headers: { 'X-CSRF-TOKEN': csrf, 'Accept': 'application/json' } });
-        const data = await res.json();
-        if (data.qr) {
-            const src = data.qr.startsWith('data:') ? data.qr : 'data:image/png;base64,' + data.qr;
-            document.getElementById('qr-wrap').innerHTML = '<img src="' + src + '" alt="QR" class="rounded" style="max-width:260px">';
-            window.evoShowInlineAlert(msgEl, 'تم جلب QR — امسحه من واتساب', 'success');
-        } else {
-            window.evoShowInlineAlert(msgEl, data.message || 'لم يُرجَع QR', 'danger');
+        window.evoShowInlineAlert(msgEl, 'جاري جلب QR...', 'info');
+        try {
+            const res = await fetch(qrUrl, { headers: { 'X-CSRF-TOKEN': csrf, 'Accept': 'application/json' } });
+            const data = await res.json();
+            if (data.qr) {
+                const src = data.qr.startsWith('data:') ? data.qr : 'data:image/png;base64,' + data.qr;
+                document.getElementById('qr-wrap').innerHTML = '<img src="' + src + '" alt="QR" class="rounded" style="max-width:260px">';
+                window.evoShowInlineAlert(msgEl, 'تم جلب QR — امسحه من واتساب', 'success');
+            } else {
+                window.evoShowInlineAlert(msgEl, data.message || 'لم يُرجَع QR', 'danger');
+            }
+        } catch (e) {
+            window.evoShowInlineAlert(msgEl, 'خطأ: ' + e.message, 'danger');
         }
     });
 
     document.getElementById('check-status').addEventListener('click', async () => {
-        const res = await fetch(statusUrl, { headers: { 'X-CSRF-TOKEN': csrf, 'Accept': 'application/json' } });
-        const data = await res.json();
-        const badge = document.getElementById('conn-state');
-        const open = data.state === 'open';
-        badge.textContent = data.state || 'unknown';
-        badge.className = 'badge fs-13 bg-' + (open ? 'success' : 'secondary') + '-transparent text-' + (open ? 'success' : 'secondary');
-        window.evoShowInlineAlert(msgEl, open ? 'متصل بنجاح!' : ('الحالة: ' + (data.state || 'غير متصل')), open ? 'success' : 'warning');
+        try {
+            const res = await fetch(statusUrl, { headers: { 'X-CSRF-TOKEN': csrf, 'Accept': 'application/json' } });
+            const data = await res.json();
+            if (!data.success) {
+                window.evoShowInlineAlert(msgEl, data.message || 'فشل التحقق', 'danger');
+                return;
+            }
+            const badge = document.getElementById('conn-state');
+            const open = data.state === 'open';
+            badge.textContent = data.state || 'unknown';
+            badge.className = 'badge fs-13 bg-' + (open ? 'success' : 'secondary') + '-transparent text-' + (open ? 'success' : 'secondary');
+            window.evoShowInlineAlert(msgEl, open ? 'متصل بنجاح!' : ('الحالة: ' + (data.state || 'غير متصل')), open ? 'success' : 'warning');
+        } catch (e) {
+            window.evoShowInlineAlert(msgEl, 'خطأ: ' + e.message, 'danger');
+        }
     });
+
+    // Auto-fetch QR on page load when not connected
+    @if(! $instance->isConnected())
+    document.getElementById('fetch-qr').click();
+    @endif
 })();
 </script>
 @endsection

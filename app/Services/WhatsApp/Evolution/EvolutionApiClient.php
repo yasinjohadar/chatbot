@@ -19,6 +19,16 @@ class EvolutionApiClient
         $this->apiKey = $apiKey;
     }
 
+    public function getBaseUrl(): string
+    {
+        return $this->baseUrl;
+    }
+
+    public function getApiKey(): string
+    {
+        return $this->apiKey;
+    }
+
     public static function fromConfig(array $config): self
     {
         return new self(
