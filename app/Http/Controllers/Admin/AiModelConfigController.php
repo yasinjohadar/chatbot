@@ -260,8 +260,13 @@ class AiModelConfigController extends Controller
 
     protected function refreshConfig(): void
     {
-        if (app()->configurationIsCached()) {
+        // Always clear config cache so the next request rebuilds from ai-panel.php
+        try {
             Artisan::call('config:clear');
+        } catch (\Throwable $e) {
+            Log::warning('AI panel config:clear failed: '.$e->getMessage());
         }
+
+        $this->panelConfig->invalidatePanelCaches();
     }
 }

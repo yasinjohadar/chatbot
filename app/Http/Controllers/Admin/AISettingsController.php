@@ -87,8 +87,10 @@ class AISettingsController extends Controller
 
             $this->panelConfig->savePanel($panel);
 
-            if (app()->configurationIsCached()) {
+            try {
                 Artisan::call('config:clear');
+            } catch (\Throwable $e) {
+                Log::warning('AI settings config:clear failed: '.$e->getMessage());
             }
 
             return redirect()

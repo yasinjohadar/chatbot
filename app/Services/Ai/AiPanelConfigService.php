@@ -90,9 +90,15 @@ class AiPanelConfigService
         return $merged;
     }
 
+    /**
+     * Always read registry from the panel file (merged with defaults),
+     * never from the possibly-stale config() repository / config cache / OPcache.
+     */
     public function registry(): array
     {
-        return config('ai.registry', []);
+        $registry = $this->mergedConfig()['registry'] ?? [];
+
+        return array_values(is_array($registry) ? $registry : []);
     }
 
     public function activeRegistry(): array
@@ -266,9 +272,14 @@ class AiPanelConfigService
             if ($key === '' && filled($previous)) {
                 $stored[$slug] = array_merge($config, ['key' => $previous]);
             } elseif ($key !== '') {
-                $stored[$slug] = array_merge($config, [
-                    'key' => self::ENCRYPTED_PREFIX.Crypt::encryptString($key),
-                ]);
+                // Don't double-encrypt keys that are already stored as enc:...
+                if (str_starts_with($key, self::ENCRYPTED_PREFIX)) {
+                    $stored[$slug] = array_merge($config, ['key' => $key]);
+                } else {
+                    $stored[$slug] = array_merge($config, [
+                        'key' => self::ENCRYPTED_PREFIX.Crypt::encryptString($key),
+                    ]);
+                }
             } else {
                 $stored[$slug] = array_merge($config, ['key' => null]);
             }
@@ -344,10 +355,87 @@ class AiPanelConfigService
 
     protected function writePanelFile(array $panel): void
     {
-        $export = var_export(Arr::sortRecursive($panel), true);
+        // Keep registry list order stable; only normalize associative keys for readability.
+        if (isset($panel['registry']) && is_array($panel['registry'])) {
+            $panel['registry'] = array_values($panel['registry']);
+        }
+
+        $export = var_export($this->normalizePanelForExport($panel), true);
         $content = "<?php\n\nreturn {$export};\n";
 
         File::ensureDirectoryExists(dirname($this->panelPath()));
         File::put($this->panelPath(), $content);
+
+        $this->invalidatePanelCaches();
+    }
+
+    /**
+     * Sort associative arrays for stable diffs, without re-indexing list values.
+     */
+    protected function normalizePanelForExport(array $panel): array
+    {
+        ksort($panel);
+
+        foreach ($panel as $key => $value) {
+            if (! is_array($value)) {
+                continue;
+            }
+
+            if ($key === 'registry') {
+                $panel[$key] = array_map(function ($entry) {
+                    if (! is_array($entry)) {
+                        return $entry;
+                    }
+                    ksort($entry);
+                    foreach (['capabilities', 'is_default'] as $listKey) {
+                        if (isset($entry[$listKey]) && is_array($entry[$listKey])) {
+                            $entry[$listKey] = array_values($entry[$listKey]);
+                        }
+                    }
+
+                    return $entry;
+                }, array_values($value));
+
+                continue;
+            }
+
+            if ($this->isListArray($value)) {
+                $panel[$key] = array_values($value);
+            } else {
+                $panel[$key] = Arr::sortRecursive($value);
+            }
+        }
+
+        return $panel;
+    }
+
+    protected function isListArray(array $array): bool
+    {
+        if ($array === []) {
+            return true;
+        }
+
+        return array_keys($array) === range(0, count($array) - 1);
+    }
+
+    /**
+     * Force PHP/Laravel to re-read ai-panel.php after writes.
+     */
+    public function invalidatePanelCaches(): void
+    {
+        $path = $this->panelPath();
+
+        if (function_exists('opcache_invalidate') && is_file($path)) {
+            @opcache_invalidate($path, true);
+        }
+
+        clearstatcache(true, $path);
+
+        // Refresh in-memory config for the rest of this request / worker.
+        try {
+            config(['ai' => $this->mergedConfig()]);
+        } catch (\Throwable) {
+            // ignore during early bootstrap
+        }
     }
 }
