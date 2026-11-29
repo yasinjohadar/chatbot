@@ -68,7 +68,20 @@ return [
             'driver' => 'redis',
             'connection' => env('REDIS_QUEUE_CONNECTION', 'default'),
             'queue' => env('REDIS_QUEUE', 'default'),
-            'retry_after' => (int) env('REDIS_QUEUE_RETRY_AFTER', 90),
+            // Must stay above the longest `whatsapp` job timeout (Horizon supervisor: 180s).
+            'retry_after' => (int) env('REDIS_QUEUE_RETRY_AFTER', 200),
+            'block_for' => null,
+            'after_commit' => false,
+        ],
+
+        // Same Redis queues, consumed by Horizon's `background` supervisor with a longer
+        // reservation window so long jobs (backups, knowledge sync, storage sync) are not
+        // released back to the queue while still running.
+        'redis-long' => [
+            'driver' => 'redis',
+            'connection' => env('REDIS_QUEUE_CONNECTION', 'default'),
+            'queue' => env('REDIS_QUEUE', 'default'),
+            'retry_after' => (int) env('REDIS_LONG_QUEUE_RETRY_AFTER', 1000),
             'block_for' => null,
             'after_commit' => false,
         ],

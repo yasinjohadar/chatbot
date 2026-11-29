@@ -1,0 +1,134 @@
+# Coolify "Docker Compose" deployment.
+#
+# MySQL and Redis are separate Coolify Database resources: put their internal
+# hostnames/passwords into DB_* and REDIS_* in Coolify's Environment Variables tab.
+# Assign the public domain to the `app` service (port 8080) in Coolify.
+#
+# All three services run the same image; only the command differs.
+
+x-app: &app
+  build:
+    context: .
+    dockerfile: Dockerfile
+    target: production
+  restart: unless-stopped
+  volumes:
+    - app-storage:/var/www/html/storage
+  environment: &app-env
+    APP_NAME: ${APP_NAME:-ChatBot}
+    APP_ENV: ${APP_ENV:-production}
+    APP_KEY: ${APP_KEY:?APP_KEY is required (php artisan key:generate --show)}
+    APP_DEBUG: ${APP_DEBUG:-false}
+    APP_URL: ${APP_URL:?APP_URL is required (https://your-domain)}
+    APP_LOCALE: ${APP_LOCALE:-ar}
+    APP_FALLBACK_LOCALE: ${APP_FALLBACK_LOCALE:-en}
+
+    LOG_CHANNEL: ${LOG_CHANNEL:-stderr}
+    LOG_LEVEL: ${LOG_LEVEL:-info}
+
+    DB_CONNECTION: mysql
+    DB_HOST: ${DB_HOST:?DB_HOST is required}
+    DB_PORT: ${DB_PORT:-3306}
+    DB_DATABASE: ${DB_DATABASE:?DB_DATABASE is required}
+    DB_USERNAME: ${DB_USERNAME:?DB_USERNAME is required}
+    DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+
+    REDIS_CLIENT: phpredis
+    REDIS_HOST: ${REDIS_HOST:?REDIS_HOST is required}
+    REDIS_PORT: ${REDIS_PORT:-6379}
+    REDIS_USERNAME: ${REDIS_USERNAME:-}
+    REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+
+    QUEUE_CONNECTION: redis
+    CACHE_STORE: redis
+    SESSION_DRIVER: redis
+    SESSION_LIFETIME: ${SESSION_LIFETIME:-120}
+    SESSION_SECURE_COOKIE: ${SESSION_SECURE_COOKIE:-true}
+    BROADCAST_CONNECTION: log
+    FILESYSTEM_DISK: ${FILESYSTEM_DISK:-local}
+
+    MAIL_MAILER: ${MAIL_MAILER:-log}
+    MAIL_HOST: ${MAIL_HOST:-}
+    MAIL_PORT: ${MAIL_PORT:-587}
+    MAIL_USERNAME: ${MAIL_USERNAME:-}
+    MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+    MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-}
+    MAIL_FROM_NAME: ${MAIL_FROM_NAME:-ChatBot}
+
+    OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    GROQ_API_KEY: ${GROQ_API_KEY:-}
+    OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+
+    AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+    AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+    AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-us-east-1}
+    AWS_BUCKET: ${AWS_BUCKET:-}
+
+    HORIZON_WHATSAPP_MAX_PROCESSES: ${HORIZON_WHATSAPP_MAX_PROCESSES:-5}
+    HORIZON_BACKGROUND_MAX_PROCESSES: ${HORIZON_BACKGROUND_MAX_PROCESSES:-3}
+
+    # PHP runtime (serversideup/php)
+    PHP_OPCACHE_ENABLE: "1"
+    PHP_MEMORY_LIMIT: ${PHP_MEMORY_LIMIT:-512M}
+    PHP_UPLOAD_MAX_FILE_SIZE: ${PHP_UPLOAD_MAX_FILE_SIZE:-100M}
+    PHP_POST_MAX_SIZE: ${PHP_POST_MAX_SIZE:-100M}
+    PHP_MAX_EXECUTION_TIME: ${PHP_MAX_EXECUTION_TIME:-120}
+
+services:
+  app:
+    <<: *app
+    environment:
+      <<: *app-env
+      # Only the web container runs migrations, storage:link and the
+      # config/route/view/event caches on boot.
+      AUTORUN_ENABLED: "true"
+      AUTORUN_LARAVEL_MIGRATION_ISOLATION: "true"
+      HEALTHCHECK_PATH: /up
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD", "healthcheck-http"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  horizon:
+    <<: *app
+    command: ["php", "/var/www/html/artisan", "horizon"]
+    stop_signal: SIGTERM
+    stop_grace_period: 200s   # let in-flight WhatsApp jobs (timeout 180s) finish
+    environment:
+      <<: *app-env
+      AUTORUN_ENABLED: "false"
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "healthcheck-horizon"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  scheduler:
+    <<: *app
+    command: ["php", "/var/www/html/artisan", "schedule:work"]
+    stop_signal: SIGTERM
+    environment:
+      <<: *app-env
+      AUTORUN_ENABLED: "false"
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "healthcheck-schedule"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  app-storage:

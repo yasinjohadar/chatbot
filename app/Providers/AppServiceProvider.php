@@ -28,10 +28,16 @@ class AppServiceProvider extends ServiceProvider
         Paginator::useBootstrapFive();
 
         // إعدادات الموقع (تواصل وسوشيال) متاحة لجميع الـ views
-        if (Schema::hasTable('system_settings')) {
-            View::share('siteSettings', app(SiteSettingsService::class)->getSettings());
-            app(BackupSettingsService::class)->initializeDefaults();
-            app(StorageSettingsService::class)->initializeDefaults();
+        // Guarded: artisan must still boot without a reachable database
+        // (Docker image build, or a container starting before MySQL is ready).
+        try {
+            if (Schema::hasTable('system_settings')) {
+                View::share('siteSettings', app(SiteSettingsService::class)->getSettings());
+                app(BackupSettingsService::class)->initializeDefaults();
+                app(StorageSettingsService::class)->initializeDefaults();
+            }
+        } catch (\Throwable $e) {
+            report($e);
         }
 
         // تسجيل PermissionServiceProvider

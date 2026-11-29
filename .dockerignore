@@ -1,0 +1,42 @@
+.git
+.gitattributes
+.github
+.vscode
+.idea
+.editorconfig
+
+# secrets / local env — configure in Coolify instead
+.env
+.env.*
+!.env.example
+!.env.production.example
+
+# built inside the image
+node_modules
+vendor
+public/build
+public/hot
+public/storage
+
+# runtime state (lives in the app-storage volume)
+storage/logs/*
+storage/framework/cache/*
+storage/framework/sessions/*
+storage/framework/views/*
+storage/app/*
+!storage/app/.gitignore
+!storage/app/public
+storage/app/public/*
+!storage/app/public/.gitignore
+bootstrap/cache/*.php
+database/*.sqlite
+
+# not needed at runtime
+tests
+docs
+cloud
+phpunit.xml
+*.md
+Dockerfile
+docker-compose*.yml
+.dockerignore
