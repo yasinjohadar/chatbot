@@ -101,6 +101,12 @@ return [
 
     'server_test_key' => env('SERVER_TEST_KEY'),
 
+    // Initial admin account created by AdminUserSeeder (only if it does not exist yet).
+    'admin' => [
+        'email' => env('ADMIN_EMAIL', 'admin@admin.com'),
+        'password' => env('ADMIN_PASSWORD', '123456789'),
+    ],
+
     'previous_keys' => [
         ...array_filter(
             explode(',', env('APP_PREVIOUS_KEYS', ''))

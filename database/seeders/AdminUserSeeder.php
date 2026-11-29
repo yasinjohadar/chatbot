@@ -21,10 +21,10 @@ class AdminUserSeeder extends Seeder
 
         // 3. إنشاء/البحث عن مستخدم مدير افتراضي
         $adminUser = User::firstOrCreate(
-            ['email' => 'admin@admin.com'],
+            ['email' => config('app.admin.email')],
             [
                 'name' => 'مدير النظام',
-                'password' => Hash::make('123456789'),
+                'password' => Hash::make(config('app.admin.password')),
                 'email_verified_at' => now(),
             ]
         );

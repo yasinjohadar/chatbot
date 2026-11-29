@@ -80,6 +80,9 @@ COPY --chown=www-data:www-data --from=vendor /var/www/html/vendor ./vendor
 COPY --chown=www-data:www-data . .
 COPY --chown=www-data:www-data --from=assets /app/public/build ./public/build
 
+# Startup hook: idempotent ProductionSeeder after migrations (web container only).
+COPY --chmod=755 docker/entrypoint.d/99-production-seed.sh /etc/entrypoint.d/99-production-seed.sh
+
 # Optimised autoloader + package discovery (providers guard against a missing DB).
 RUN composer dump-autoload --optimize --no-dev --no-interaction \
     && mkdir -p storage/app/public storage/framework/cache/data storage/framework/sessions \
