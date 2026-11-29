@@ -31,6 +31,7 @@ class BackupSchedule extends Model
     protected $casts = [
         'time' => 'string',
         'days_of_week' => 'array',
+        'scope' => 'array',
         'storage_drivers' => 'array',
         'compression_types' => 'array',
         'retention_days' => 'integer',

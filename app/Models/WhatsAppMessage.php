@@ -15,6 +15,12 @@ class WhatsAppMessage extends Model
     protected $fillable = [
         'direction',
         'contact_id',
+        'chat_id',
+        'is_group',
+        'sender_jid',
+        'sender_name',
+        'quoted_message_id',
+        'source',
         'meta_message_id',
         'type',
         'body',
@@ -26,7 +32,25 @@ class WhatsAppMessage extends Model
     protected $casts = [
         'payload' => 'array',
         'error' => 'array',
+        'is_group' => 'boolean',
     ];
+
+    /** Who produced the message. */
+    public const SOURCE_CONTACT = 'contact';
+
+    public const SOURCE_BOT = 'bot';
+
+    public const SOURCE_API = 'api';
+
+    public const SOURCE_PHONE = 'phone';
+
+    /** Typed by a staff member in the dashboard inbox. */
+    public const SOURCE_STAFF = 'staff';
+
+    public function chat(): BelongsTo
+    {
+        return $this->belongsTo(WhatsAppChat::class, 'chat_id');
+    }
 
     /**
      * Message directions

@@ -7,6 +7,7 @@
     "license": "MIT",
     "require": {
         "php": "^8.2",
+        "inertiajs/inertia-laravel": "^2.0",
         "laravel/ai": "^0.6.8",
         "laravel/framework": "^12.0",
         "laravel/tinker": "^2.10.1",
@@ -14,14 +15,14 @@
         "league/flysystem-azure-blob-storage": "^3.28",
         "league/flysystem-ftp": "^3.28",
         "league/flysystem-sftp-v3": "^3.28",
-        "spatie/flysystem-dropbox": "^3.0",
         "platformcommunity/flysystem-bunnycdn": "^3.3",
+        "spatie/flysystem-dropbox": "^3.0",
         "spatie/laravel-permission": "^6.19",
+        "tightenco/ziggy": "^2.0",
         "yaza/laravel-google-drive-storage": "^4.1"
     },
     "require-dev": {
         "fakerphp/faker": "^1.23",
-        "laravel/breeze": "^2.3",
         "laravel/pail": "^1.2.2",
         "laravel/pint": "^1.13",
         "laravel/sail": "^1.41",
@@ -63,7 +64,7 @@
         ],
         "dev": [
             "Composer\\Config::disableProcessTimeout",
-            "npx concurrently -c \"#93c5fd,#c4b5fd,#fb7185,#fdba74\" \"php artisan serve\" \"php artisan queue:listen --tries=1\" \"php artisan pail --timeout=0\" \"npm run dev\" --names=server,queue,logs,vite"
+            "npx concurrently -c \"#93c5fd,#c4b5fd,#fb7185,#fdba74\" \"php artisan serve\" \"php artisan queue:listen --queue=whatsapp,default --tries=1\" \"php artisan pail --timeout=0\" \"npm run dev\" --names=server,queue,logs,vite"
         ],
         "test": [
             "@php artisan config:clear --ansi",

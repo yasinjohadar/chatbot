@@ -16,6 +16,9 @@ use App\Exceptions\WhatsAppApiException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use Inertia\Inertia;
+use Inertia\Response;
 
 class WhatsAppMessageController extends Controller
 {
@@ -29,7 +32,7 @@ class WhatsAppMessageController extends Controller
     /**
      * Display messages list
      */
-    public function index(Request $request)
+    public function index(Request $request): Response
     {
         $query = WhatsAppMessage::with('contact');
 
@@ -71,7 +74,17 @@ class WhatsAppMessageController extends Controller
 
         $filteredCount = (clone $query)->count();
 
-        $messages = $query->orderBy('created_at', 'desc')->paginate(20)->withQueryString();
+        $messages = $query->orderBy('created_at', 'desc')
+            ->paginate(20)
+            ->withQueryString()
+            ->through(fn (WhatsAppMessage $message) => [
+                'id' => $message->id,
+                'direction' => $message->direction,
+                'wa_id' => $message->contact->wa_id ?? null,
+                'body' => Str::limit($message->body ?? '—', 60),
+                'status' => $message->status,
+                'created_at' => $message->created_at?->format('Y-m-d H:i'),
+            ]);
 
         $stats = [
             'total' => WhatsAppMessage::count(),
@@ -81,24 +94,43 @@ class WhatsAppMessageController extends Controller
             'filtered' => $filteredCount,
         ];
 
-        return view('admin.pages.whatsapp-messages.index', compact('messages', 'stats'));
+        return Inertia::render('WhatsApp/Messages/Index', [
+            'messages' => $messages,
+            'stats' => $stats,
+            'filters' => $request->only('search', 'direction', 'status', 'date_from', 'date_to'),
+        ]);
     }
 
     /**
      * Display message details
      */
-    public function show(WhatsAppMessage $message)
+    public function show(WhatsAppMessage $message): Response
     {
         $message->load('contact');
-        return view('admin.pages.whatsapp-messages.show', compact('message'));
+
+        return Inertia::render('WhatsApp/Messages/Show', [
+            'message' => [
+                'id' => $message->id,
+                'direction' => $message->direction,
+                'wa_id' => $message->contact->wa_id ?? null,
+                'meta_message_id' => $message->meta_message_id,
+                'type' => $message->type,
+                'status' => $message->status,
+                'body' => $message->body,
+                'created_at' => $message->created_at?->format('Y-m-d H:i:s'),
+                'error' => $message->error
+                    ? json_encode($message->error, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE)
+                    : null,
+            ],
+        ]);
     }
 
     /**
      * Display send message form
      */
-    public function create()
+    public function create(): Response
     {
-        return view('admin.pages.whatsapp-messages.send');
+        return Inertia::render('WhatsApp/Messages/Send');
     }
 
     /**

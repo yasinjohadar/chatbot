@@ -15,11 +15,15 @@ class DatabaseSeeder extends Seeder
         $this->call([
             PermissionSeeder::class,
             AdminUserSeeder::class,
+            AiSdkSettingsSeeder::class,
         ]);
 
-        User::factory()->create([
-            'name' => 'user',
-            'email' => 'user@example.com',
-        ]);
+        // Idempotent so db:seed can be re-run safely.
+        if (! User::where('email', 'user@example.com')->exists()) {
+            User::factory()->create([
+                'name' => 'user',
+                'email' => 'user@example.com',
+            ]);
+        }
     }
 }

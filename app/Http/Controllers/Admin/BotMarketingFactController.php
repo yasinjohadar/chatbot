@@ -5,19 +5,31 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\BotMarketingFact;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
+use Inertia\Inertia;
+use Inertia\Response;
 
 class BotMarketingFactController extends Controller
 {
-    public function index()
+    public function index(): Response
     {
-        $facts = BotMarketingFact::ordered()->paginate(20);
+        $facts = BotMarketingFact::ordered()->paginate(20)->withQueryString()
+            ->through(fn (BotMarketingFact $fact) => [
+                'id' => $fact->id,
+                'title' => $fact->title,
+                'text_excerpt' => Str::limit((string) $fact->exact_text, 70),
+                'priority' => $fact->priority,
+                'starts_at' => $fact->starts_at?->format('Y-m-d'),
+                'ends_at' => $fact->ends_at?->format('Y-m-d'),
+                'is_active' => (bool) $fact->is_active,
+            ]);
 
-        return view('admin.pages.bot-knowledge.marketing-facts.index', compact('facts'));
+        return Inertia::render('BotKnowledge/MarketingFacts/Index', compact('facts'));
     }
 
-    public function create()
+    public function create(): Response
     {
-        return view('admin.pages.bot-knowledge.marketing-facts.create');
+        return Inertia::render('BotKnowledge/MarketingFacts/Form');
     }
 
     public function store(Request $request)
@@ -30,9 +42,19 @@ class BotMarketingFactController extends Controller
             ->with('success', 'تمت إضافة الحقيقة التسويقية بنجاح.');
     }
 
-    public function edit(BotMarketingFact $marketingFact)
+    public function edit(BotMarketingFact $marketingFact): Response
     {
-        return view('admin.pages.bot-knowledge.marketing-facts.edit', ['fact' => $marketingFact]);
+        return Inertia::render('BotKnowledge/MarketingFacts/Form', [
+            'fact' => [
+                'id' => $marketingFact->id,
+                'title' => $marketingFact->title,
+                'exact_text' => $marketingFact->exact_text,
+                'priority' => $marketingFact->priority,
+                'starts_at' => $marketingFact->starts_at?->format('Y-m-d'),
+                'ends_at' => $marketingFact->ends_at?->format('Y-m-d'),
+                'is_active' => (bool) $marketingFact->is_active,
+            ],
+        ]);
     }
 
     public function update(Request $request, BotMarketingFact $marketingFact)

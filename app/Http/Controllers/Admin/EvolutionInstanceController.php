@@ -10,7 +10,8 @@ use App\Services\WhatsApp\WhatsAppSettingsService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\View\View;
+use Inertia\Inertia;
+use Inertia\Response;
 use Throwable;
 
 class EvolutionInstanceController extends Controller
@@ -20,7 +21,7 @@ class EvolutionInstanceController extends Controller
         private WhatsAppSettingsService $settingsService,
     ) {}
 
-    public function index(): View
+    public function index(): Response
     {
         $settings = $this->settingsService->getSettings();
         $instances = EvolutionInstance::orderByDesc('is_default')
@@ -28,9 +29,19 @@ class EvolutionInstanceController extends Controller
             ->orderBy('instance_name')
             ->get();
 
-        return view('admin.pages.evolution-api.instances.index', [
-            'instances' => $instances,
-            'settings' => $settings,
+        return Inertia::render('Evolution/Instances/Index', [
+            'instances' => $instances->map(fn (EvolutionInstance $i) => [
+                'id' => $i->id,
+                'instance_name' => $i->instance_name,
+                'label' => $i->label,
+                'custom_credentials' => $i->hasCustomCredentials(),
+                'connected' => $i->isConnected(),
+                'connection_status' => $i->connection_status,
+                'phone_number' => $i->phone_number,
+                'rotation_enabled' => (bool) $i->rotation_enabled,
+                'is_default' => (bool) $i->is_default,
+            ])->values(),
+            'baseUrl' => $settings['evolution_base_url'] ?? '',
             'hasApiKey' => ($settings['evolution_api_key'] ?? '') !== '',
             'error' => null,
             'rotationPoolCount' => EvolutionInstance::rotationPoolCount(),
@@ -171,12 +182,19 @@ class EvolutionInstanceController extends Controller
         return back()->with('success', 'تمت إضافة '.$added.' instance يدوياً. يمكنك تحديث حالتها لاحقاً أو مسح QR لكل واحد.');
     }
 
-    public function connect(string $instanceName): View
+    public function connect(string $instanceName): Response
     {
         $instance = EvolutionInstance::where('instance_name', $instanceName)->firstOrFail();
-        $settings = $this->evolutionService->getSettings();
+        $qr = $instance->qr_code;
 
-        return view('admin.pages.evolution-api.instances.connect', compact('instance', 'settings'));
+        return Inertia::render('Evolution/Instances/Connect', [
+            'instance' => [
+                'instance_name' => $instance->instance_name,
+                'connection_status' => $instance->connection_status,
+                'connected' => $instance->isConnected(),
+                'qr_src' => $qr ? (str_starts_with($qr, 'data:') ? $qr : 'data:image/png;base64,'.$qr) : null,
+            ],
+        ]);
     }
 
     public function fetchQr(string $instanceName): JsonResponse

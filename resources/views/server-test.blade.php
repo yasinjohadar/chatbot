@@ -93,17 +93,6 @@
     </section>
 
     <section>
-        <h2>الفرونتند (Frontend)</h2>
-        <table>
-            <tr><th>الحالة</th><td><span class="badge {{ ($frontend['ok'] ?? false) ? 'badge-ok' : 'badge-fail' }}">{{ ($frontend['ok'] ?? false) ? 'OK' : 'فشل' }}</span></td></tr>
-            <tr><th>ملف CSS</th><td>{{ ($frontend['css_exists'] ?? false) ? 'موجود' : 'غير موجود' }}</td></tr>
-            <tr><th>ملف JS</th><td>{{ ($frontend['js_exists'] ?? false) ? 'موجود' : 'غير موجود' }}</td></tr>
-            <tr><th>اللوغو</th><td>{{ ($frontend['logo_exists'] ?? false) ? 'موجود' : 'غير موجود' }}</td></tr>
-            <tr><th>مسار public</th><td><code>{{ $frontend['public_path'] ?? '-' }}</code></td></tr>
-        </table>
-    </section>
-
-    <section>
         <h2>إضافات PHP</h2>
         @if($extensions['ok'] ?? true)
             <p class="ok">جميع الإضافات المطلوبة محمّلة.</p>

@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Services\SiteSettingsService;
 use Illuminate\Http\Request;
+use Inertia\Inertia;
+use Inertia\Response;
 
 class SiteSettingController extends Controller
 {
@@ -15,7 +17,7 @@ class SiteSettingController extends Controller
     /**
      * Display site settings form.
      */
-    public function index()
+    public function index(): Response
     {
         $this->siteSettings->initializeDefaults();
         $settings = $this->siteSettings->getSettings();
@@ -27,9 +29,19 @@ class SiteSettingController extends Controller
             $activeSection = $defaultSection;
         }
 
-        $sectionKeys = collect($sections)->mapWithKeys(fn ($section, $id) => [$id => $section['keys'] ?? []])->toArray();
+        $fields = collect($sections)->flatMap(fn ($section) => $section['keys'] ?? [])->unique()->values();
 
-        return view('admin.settings.site.index', compact('settings', 'sections', 'activeSection', 'sectionKeys'));
+        return Inertia::render('Settings/Site', [
+            'settings' => (object) $fields->mapWithKeys(fn ($key) => [$key => (string) ($settings[$key] ?? '')])->all(),
+            'sections' => collect($sections)->map(fn ($section, $id) => [
+                'id' => $id,
+                'label' => $section['label'],
+                'icon' => $section['icon'],
+                'description' => $section['description'] ?? null,
+                'keys' => $section['keys'] ?? [],
+            ])->values(),
+            'activeSection' => $activeSection,
+        ]);
     }
 
     /**

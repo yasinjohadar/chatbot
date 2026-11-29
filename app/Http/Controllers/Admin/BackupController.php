@@ -12,6 +12,8 @@ use App\Support\BackupQueue;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
+use Inertia\Inertia;
+use Inertia\Response;
 
 class BackupController extends Controller
 {
@@ -30,7 +32,7 @@ class BackupController extends Controller
     /**
      * قائمة النسخ
      */
-    public function index(Request $request)
+    public function index(Request $request): Response
     {
         $query = Backup::with(['creator', 'schedule', 'storageConfig']);
 
@@ -52,28 +54,76 @@ class BackupController extends Controller
 
         $filteredCount = (clone $query)->count();
 
-        $backups = $query->latest()->paginate(20)->withQueryString();
-        $storageConfigs = \App\Models\AppStorageConfig::where('is_active', true)->orderBy('name')->get();
+        $backups = $query->latest()->paginate(20)->withQueryString()
+            ->through(fn (Backup $backup) => [
+                'id' => $backup->id,
+                'name' => $backup->name,
+                'backup_type_label' => Backup::BACKUP_TYPES[$backup->backup_type] ?? $backup->backup_type,
+                'storage_config_name' => $backup->storageConfig?->name,
+                'storage_driver' => $backup->storage_driver,
+                'status' => $backup->status,
+                'file_size' => $backup->getFileSize(),
+                'created_at' => $backup->created_at?->format('Y-m-d H:i'),
+            ]);
+
+        $storageConfigs = \App\Models\AppStorageConfig::where('is_active', true)->orderBy('name')->get()
+            ->map(fn ($config) => ['value' => $config->id, 'label' => $config->name])->values();
+
         $stats = array_merge($this->backupService->getBackupStats(), [
             'filtered' => $filteredCount,
         ]);
 
-        return view('admin.pages.backups.index', compact('backups', 'stats', 'storageConfigs'));
+        return Inertia::render('Backups/Index', [
+            'backups' => $backups,
+            'filters' => [
+                'status' => (string) $request->input('status', ''),
+                'backup_type' => (string) $request->input('backup_type', ''),
+                'storage_config_id' => (string) $request->input('storage_config_id', ''),
+            ],
+            'stats' => [
+                'total' => (int) ($stats['total'] ?? 0),
+                'filtered' => (int) ($stats['filtered'] ?? 0),
+                'completed' => (int) ($stats['completed'] ?? 0),
+                'failed' => (int) ($stats['failed'] ?? 0),
+                'running' => (int) ($stats['running'] ?? 0),
+                'total_size' => number_format(($stats['total_size'] ?? 0) / 1024 / 1024, 2) . ' MB',
+            ],
+            'storageConfigs' => $storageConfigs,
+            'statuses' => self::options(Backup::STATUSES),
+            'backupTypes' => self::options(Backup::BACKUP_TYPES),
+        ]);
     }
 
     /**
      * إنشاء نسخة يدوية
      */
-    public function create()
+    public function create(): Response
     {
-        $backupTypes = Backup::BACKUP_TYPES;
-        $compressionTypes = Backup::COMPRESSION_TYPES;
         // استخدام AppStorageConfig بدلاً من BackupStorageConfig (نظام موحد)
         $storageConfigs = \App\Models\AppStorageConfig::where('is_active', true)
             ->orderBy('priority', 'desc')
-            ->get();
+            ->get()
+            ->map(fn ($config) => [
+                'value' => $config->id,
+                'label' => $config->name . ' (' . (\App\Models\AppStorageConfig::DRIVERS[$config->driver] ?? $config->driver) . ')',
+            ])->values();
 
-        return view('admin.pages.backups.create', compact('backupTypes', 'compressionTypes', 'storageConfigs'));
+        return Inertia::render('Backups/Create', [
+            'backupTypes' => self::options(Backup::BACKUP_TYPES),
+            'compressionTypes' => self::options(Backup::COMPRESSION_TYPES),
+            'storageConfigs' => $storageConfigs,
+            'defaultName' => 'backup_' . now()->format('Y-m-d_H-i-s'),
+            'scopeForm' => $this->scopeResolver->formOptions(),
+        ]);
+    }
+
+    /**
+     * @param  array<string, string>  $labels
+     * @return list<array{value: string, label: string}>
+     */
+    private static function options(array $labels): array
+    {
+        return collect($labels)->map(fn ($label, $key) => ['value' => $key, 'label' => $label])->values()->all();
     }
 
     /**
@@ -178,10 +228,44 @@ class BackupController extends Controller
     /**
      * عرض تفاصيل النسخة
      */
-    public function show(Backup $backup)
+    public function show(Backup $backup): Response
     {
         $backup->load(['creator', 'schedule', 'logs', 'storageConfig']);
-        return view('admin.pages.backups.show', compact('backup'));
+
+        $driverLabel = \App\Models\AppStorageConfig::DRIVERS[$backup->storage_driver] ?? $backup->storage_driver;
+
+        return Inertia::render('Backups/Show', [
+            'backup' => [
+                'id' => $backup->id,
+                'name' => $backup->name,
+                'backup_type' => $backup->backup_type,
+                'backup_type_label' => Backup::BACKUP_TYPES[$backup->backup_type] ?? $backup->backup_type,
+                'storage_label' => $backup->storageConfig
+                    ? $backup->storageConfig->name . ' (' . $driverLabel . ')'
+                    : $driverLabel,
+                'status' => $backup->status,
+                'file_size' => $backup->getFileSize(),
+                'created_at' => $backup->created_at?->format('Y-m-d H:i:s'),
+                'completed_at' => $backup->completed_at?->format('Y-m-d H:i:s'),
+                'duration' => $backup->duration,
+                'error_message' => $backup->error_message,
+            ],
+            'logs' => $backup->logs->map(fn ($log) => self::presentLog($log))->values(),
+        ]);
+    }
+
+    /**
+     * @return array{id: int, level: string, level_label: string, message: string, created_at: string}
+     */
+    private static function presentLog($log): array
+    {
+        return [
+            'id' => $log->id,
+            'level' => $log->level,
+            'level_label' => \App\Models\BackupLog::LEVELS[$log->level] ?? $log->level,
+            'message' => $log->message,
+            'created_at' => $log->created_at->format('H:i:s'),
+        ];
     }
 
     /**
@@ -200,14 +284,7 @@ class BackupController extends Controller
             'duration' => $backup->duration,
             'logs_count' => $backup->logs->count(),
             'latest_log' => $backup->logs->last()?->message,
-            'logs' => $backup->logs->map(function($log) {
-                return [
-                    'id' => $log->id,
-                    'level' => $log->level,
-                    'message' => $log->message,
-                    'created_at' => $log->created_at->format('H:i:s'),
-                ];
-            })->values(),
+            'logs' => $backup->logs->map(fn ($log) => self::presentLog($log))->values(),
         ]);
     }
 
@@ -417,12 +494,7 @@ class BackupController extends Controller
             'restore_started_at' => $backup->restore_started_at?->format('Y-m-d H:i:s'),
             'restore_completed_at' => $backup->restore_completed_at?->format('Y-m-d H:i:s'),
             'backup_status' => $backup->status,
-            'logs' => $backup->logs->take(-30)->map(fn ($log) => [
-                'id' => $log->id,
-                'level' => $log->level,
-                'message' => $log->message,
-                'created_at' => $log->created_at->format('H:i:s'),
-            ])->values(),
+            'logs' => $backup->logs->take(-30)->map(fn ($log) => self::presentLog($log))->values(),
         ]);
     }
 

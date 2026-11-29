@@ -37,6 +37,7 @@ class WhatsAppSettingsService
             'auto_reply_contact_cooldown' => (int) ($settings['auto_reply_contact_cooldown'] ?? 45),
             'auto_reply_debounce_seconds' => (int) ($settings['auto_reply_debounce_seconds'] ?? 8),
             'auto_reply_test_phone' => $settings['auto_reply_test_phone'] ?? '',
+            ...$this->autoResponderSettings($settings),
             'timeout' => (int) ($settings['timeout'] ?? 30),
             'delay_between_messages' => (int) ($settings['delay_between_messages'] ?? 3),
             'delay_between_broadcasts' => (int) ($settings['delay_between_broadcasts'] ?? 5),
@@ -53,10 +54,57 @@ class WhatsAppSettingsService
         ];
     }
 
+    /** Defaults of the professional auto-responder (private chats + groups, web search, handoff). */
+    public const AUTO_RESPONDER_DEFAULTS = [
+        'auto_reply_private_enabled' => 'true',
+        'auto_reply_groups_enabled' => 'false',
+        'auto_reply_allowed_groups' => '',
+        'auto_reply_web_search_enabled' => 'true',
+        'auto_reply_customer_web_domains' => '',
+        'auto_reply_tech_web_domains' => '',
+        'auto_reply_tech_system_prompt' => '',
+        'auto_reply_search_provider' => 'none',
+        'auto_reply_search_api_key' => '',
+        'auto_reply_handoff_message' => 'شكراً لتواصلك، سيتواصل معك أحد أعضاء الفريق قريباً.',
+        'auto_reply_staff_pause_minutes' => '60',
+        'auto_reply_handoff_max_hours' => '24',
+        'auto_reply_history_messages' => '12',
+        'auto_reply_voice_enabled' => 'true',
+        'auto_reply_images_enabled' => 'true',
+    ];
+
+    private function autoResponderSettings(array $settings): array
+    {
+        $get = fn (string $key) => $settings[$key] ?? self::AUTO_RESPONDER_DEFAULTS[$key];
+        $list = fn (string $key) => array_values(array_filter(array_map('trim', preg_split('/[\r\n,]+/', (string) $get($key)) ?: [])));
+
+        return [
+            'auto_reply_private_enabled' => filter_var($get('auto_reply_private_enabled'), FILTER_VALIDATE_BOOLEAN),
+            'auto_reply_groups_enabled' => filter_var($get('auto_reply_groups_enabled'), FILTER_VALIDATE_BOOLEAN),
+            'auto_reply_allowed_groups' => $list('auto_reply_allowed_groups'),
+            'auto_reply_web_search_enabled' => filter_var($get('auto_reply_web_search_enabled'), FILTER_VALIDATE_BOOLEAN),
+            'auto_reply_customer_web_domains' => $list('auto_reply_customer_web_domains'),
+            'auto_reply_tech_web_domains' => $list('auto_reply_tech_web_domains'),
+            'auto_reply_tech_system_prompt' => (string) $get('auto_reply_tech_system_prompt'),
+            'auto_reply_search_provider' => in_array($get('auto_reply_search_provider'), ['none', 'tavily', 'brave'], true) ? $get('auto_reply_search_provider') : 'none',
+            'auto_reply_search_api_key' => $this->decryptIfEncrypted((string) $get('auto_reply_search_api_key')),
+            'auto_reply_handoff_message' => (string) $get('auto_reply_handoff_message'),
+            'auto_reply_staff_pause_minutes' => max(1, (int) $get('auto_reply_staff_pause_minutes')),
+            'auto_reply_handoff_max_hours' => max(1, (int) $get('auto_reply_handoff_max_hours')),
+            'auto_reply_history_messages' => max(0, min(40, (int) $get('auto_reply_history_messages'))),
+            'auto_reply_voice_enabled' => filter_var($get('auto_reply_voice_enabled'), FILTER_VALIDATE_BOOLEAN),
+            'auto_reply_images_enabled' => filter_var($get('auto_reply_images_enabled'), FILTER_VALIDATE_BOOLEAN),
+        ];
+    }
+
     public function updateSettings(array $newSettings): void
     {
         foreach ($newSettings as $key => $value) {
-            if (in_array($key, ['evolution_api_key', 'evolution_webhook_secret'], true) && ! empty($value)) {
+            if (is_array($value)) {
+                $value = implode("\n", array_filter(array_map('trim', $value)));
+            }
+
+            if (in_array($key, ['evolution_api_key', 'evolution_webhook_secret', 'auto_reply_search_api_key'], true) && ! empty($value)) {
                 $value = Crypt::encryptString($value);
             }
 
@@ -110,6 +158,7 @@ class WhatsAppSettingsService
             'evolution_rotation_enabled' => 'true',
             'evolution_webhook_secret' => '',
             'evolution_webhook_base_url' => '',
+            ...self::AUTO_RESPONDER_DEFAULTS,
         ];
 
         foreach ($defaults as $key => $value) {
@@ -151,6 +200,8 @@ class WhatsAppSettingsService
             'auto_reply_contact_cooldown' => $settings['auto_reply_contact_cooldown'],
             'auto_reply_debounce_seconds' => $settings['auto_reply_debounce_seconds'],
             'auto_reply_test_phone' => $settings['auto_reply_test_phone'],
+            ...array_intersect_key($settings, self::AUTO_RESPONDER_DEFAULTS),
+            'evolution_instance_name' => $settings['evolution_instance_name'],
             'whatsapp_provider' => 'evolution',
             'whatsapp_enabled' => $settings['whatsapp_enabled'],
         ];

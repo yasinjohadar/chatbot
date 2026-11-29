@@ -7,7 +7,7 @@ use App\Models\Media;
 use App\Models\MediaConversion;
 use App\Models\StorageSyncDeadLetter;
 use App\Services\Media\MediaMetricsService;
-use Illuminate\Http\Request;
+use Inertia\Inertia;
 
 class MediaMonitoringController extends Controller
 {
@@ -19,7 +19,7 @@ class MediaMonitoringController extends Controller
     public function index()
     {
         $data = MediaMetricsService::getDashboardData();
-        return view('admin.pages.media-monitoring.index', compact('data'));
+        return Inertia::render('Media/Monitoring', compact('data'));
     }
 
     public function retryConversion(int $conversionId)

@@ -9,6 +9,8 @@ use App\Services\Backup\BackupScopeResolver;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
+use Inertia\Inertia;
+use Inertia\Response;
 
 class BackupScheduleController extends Controller
 {
@@ -26,11 +28,20 @@ class BackupScheduleController extends Controller
     /**
      * قائمة الجدولات
      */
-    public function index()
+    public function index(): Response
     {
-        $schedules = BackupSchedule::with(['creator', 'backups'])
+        $schedules = BackupSchedule::query()
                                   ->latest()
-                                  ->paginate(20);
+                                  ->paginate(20)
+                                  ->through(fn (BackupSchedule $schedule) => [
+                                      'id' => $schedule->id,
+                                      'name' => $schedule->name,
+                                      'backup_type_label' => BackupSchedule::BACKUP_TYPES[$schedule->backup_type] ?? $schedule->backup_type,
+                                      'frequency_label' => BackupSchedule::FREQUENCIES[$schedule->frequency] ?? $schedule->frequency,
+                                      'time' => $schedule->time,
+                                      'is_active' => (bool) $schedule->is_active,
+                                      'next_run_at' => $schedule->next_run_at?->format('Y-m-d H:i'),
+                                  ]);
 
         $stats = [
             'total' => BackupSchedule::count(),
@@ -38,27 +49,36 @@ class BackupScheduleController extends Controller
             'inactive' => BackupSchedule::where('is_active', false)->count(),
         ];
 
-        return view('admin.pages.backup-schedules.index', compact('schedules', 'stats'));
+        return Inertia::render('BackupSchedules/Index', compact('schedules', 'stats'));
     }
 
     /**
      * إنشاء جدولة
      */
-    public function create()
+    public function create(): Response
     {
-        $backupTypes = BackupSchedule::BACKUP_TYPES;
-        $frequencies = BackupSchedule::FREQUENCIES;
-        $storageConfigs = \App\Models\AppStorageConfig::where('is_active', true)->get();
-        $compressionTypes = \App\Models\Backup::COMPRESSION_TYPES;
-        $scopePresets = $this->scopeResolver->presetOptions();
+        return Inertia::render('BackupSchedules/Form', $this->formOptions());
+    }
 
-        return view('admin.pages.backup-schedules.create', compact(
-            'backupTypes',
-            'frequencies',
-            'storageConfigs',
-            'compressionTypes',
-            'scopePresets',
-        ));
+    /**
+     * Select/checkbox options shared by the create and edit pages.
+     *
+     * @return array<string, mixed>
+     */
+    private function formOptions(?BackupSchedule $schedule = null): array
+    {
+        $options = fn (array $labels) => collect($labels)
+            ->map(fn ($label, $key) => ['value' => $key, 'label' => $label])->values()->all();
+
+        return [
+            'backupTypes' => $options(BackupSchedule::BACKUP_TYPES),
+            'frequencies' => $options(BackupSchedule::FREQUENCIES),
+            'compressionTypes' => $options(\App\Models\Backup::COMPRESSION_TYPES),
+            'storageConfigs' => \App\Models\AppStorageConfig::where('is_active', true)->get()
+                ->map(fn ($config) => ['value' => $config->id, 'label' => $config->name . ' (' . $config->driver . ')'])
+                ->values(),
+            'scopeForm' => $this->scopeResolver->formOptions($schedule?->scope),
+        ];
     }
 
     /**
@@ -144,20 +164,32 @@ class BackupScheduleController extends Controller
     /**
      * تعديل جدولة
      */
-    public function edit(BackupSchedule $schedule)
+    public function edit(BackupSchedule $schedule): Response
     {
-        $backupTypes = BackupSchedule::BACKUP_TYPES;
-        $frequencies = BackupSchedule::FREQUENCIES;
-        $storageConfigs = \App\Models\AppStorageConfig::where('is_active', true)->get();
-        $compressionTypes = \App\Models\Backup::COMPRESSION_TYPES;
+        // مكان التخزين الحالي: storage_config_id، أو أول مكان نشط بنفس driver (جدولات قديمة)
+        $currentStorageConfigId = $schedule->storage_config_id;
+        if (! $currentStorageConfigId && ! empty($schedule->storage_drivers)) {
+            $currentStorageConfigId = \App\Models\AppStorageConfig::where('driver', $schedule->storage_drivers[0])
+                ->where('is_active', true)
+                ->value('id');
+        }
 
-        return view('admin.pages.backup-schedules.edit', compact(
-            'schedule',
-            'backupTypes',
-            'frequencies',
-            'storageConfigs',
-            'compressionTypes'
-        ));
+        return Inertia::render('BackupSchedules/Form', [
+            ...$this->formOptions($schedule),
+            'schedule' => [
+                'id' => $schedule->id,
+                'name' => $schedule->name,
+                'backup_type' => $schedule->backup_type,
+                'frequency' => $schedule->frequency,
+                // input[type=time] + date_format:H:i expect HH:MM (column may hold HH:MM:SS)
+                'time' => $schedule->time ? substr((string) $schedule->time, 0, 5) : '',
+                'day_of_month' => $schedule->day_of_month,
+                'days_of_week' => array_map('intval', $schedule->days_of_week ?? []),
+                'storage_config_id' => $currentStorageConfigId,
+                'compression_types' => $schedule->compression_types ?? ['zip'],
+                'retention_days' => $schedule->retention_days,
+            ],
+        ]);
     }
 
     /**

@@ -137,6 +137,58 @@ class BackupScopeResolver
         return $scope;
     }
 
+    /**
+     * Options + initial values for the "محتوى النسخة" scope form (React pages).
+     * With a stored $scope the form opens on "custom" with that scope's values;
+     * otherwise on the "standard" preset with the config defaults.
+     *
+     * @param  array<string, mixed>|null  $scope
+     * @return array<string, mixed>
+     */
+    public function formOptions(?array $scope = null): array
+    {
+        $defaultConfigFiles = config('backup.default_scope.config.files', []);
+
+        $presets = collect($this->presetOptions())
+            ->map(fn ($label, $key) => ['value' => $key, 'label' => $label])
+            ->values()
+            ->push(['value' => 'custom', 'label' => 'مخصص'])
+            ->all();
+
+        $diskMappings = StorageDiskMapping::with('primaryStorage')->get()
+            ->map(fn (StorageDiskMapping $mapping) => [
+                'disk_name' => $mapping->disk_name,
+                'storage_name' => $mapping->primaryStorage?->name,
+            ])->values()->all();
+
+        $initial = empty($scope)
+            ? [
+                'scope_preset' => 'standard',
+                'scope_database' => true,
+                'scope_disks' => ['public'],
+                'scope_file_paths_text' => "storage/app/public\n",
+                'scope_config_enabled' => true,
+                'scope_config_files' => $defaultConfigFiles,
+                'scope_include_env' => false,
+            ]
+            : [
+                'scope_preset' => 'custom',
+                'scope_database' => (bool) Arr::get($scope, 'database', true),
+                'scope_disks' => array_values(Arr::get($scope, 'files.include_storage_disks', [])),
+                'scope_file_paths_text' => implode("\n", Arr::get($scope, 'files.paths', [])),
+                'scope_config_enabled' => (bool) Arr::get($scope, 'config.enabled', false),
+                'scope_config_files' => array_values(Arr::get($scope, 'config.files', [])),
+                'scope_include_env' => (bool) Arr::get($scope, 'config.include_env', false),
+            ];
+
+        return [
+            'presets' => $presets,
+            'diskMappings' => $diskMappings,
+            'configFiles' => $defaultConfigFiles,
+            'initial' => $initial,
+        ];
+    }
+
     public function presetOptions(): array
     {
         $presets = config('backup.presets', []);

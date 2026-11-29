@@ -2,14 +2,13 @@
 
 namespace App\Services\WhatsApp\AutoReply;
 
-use App\Services\WhatsApp\Evolution\EvolutionApiClient;
-use App\Services\WhatsApp\WhatsAppSettingsService;
+use App\Services\WhatsApp\Evolution\EvolutionService;
 use Illuminate\Support\Facades\Log;
 
 class WhatsAppAutoReplyPresenceService
 {
     public function __construct(
-        private WhatsAppSettingsService $settingsService,
+        private EvolutionService $evolution,
     ) {}
 
     public function sendComposing(string $instanceName, string $recipient, int $delayMs): void
@@ -19,9 +18,8 @@ class WhatsAppAutoReplyPresenceService
         }
 
         try {
-            $config = $this->settingsService->getProviderConfig();
-            $client = EvolutionApiClient::fromConfig($config);
-            $client->sendChatPresence($instanceName, $recipient, 'composing', $delayMs);
+            // clientFor() honours per-instance credentials (EvolutionInstance::hasCustomCredentials).
+            $this->evolution->clientFor(null, $instanceName)->sendChatPresence($instanceName, $recipient, 'composing', $delayMs);
         } catch (\Throwable $e) {
             Log::channel('whatsapp')->warning('AutoReply: typing presence failed', [
                 'instance' => $instanceName,

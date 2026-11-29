@@ -134,6 +134,36 @@ class EvolutionApiClient
         return $this->request('GET', $this->instancePath('/settings/find', $instanceName));
     }
 
+    /**
+     * Download the media of a received message (voice note, image, ...).
+     *
+     * @param  array{id: string, remoteJid?: string, fromMe?: bool, participant?: string}  $key
+     * @return array{base64?: string, mimetype?: string}
+     */
+    public function getBase64FromMediaMessage(string $instanceName, array $key): array
+    {
+        return $this->request('POST', $this->instancePath('/chat/getBase64FromMediaMessage', $instanceName), [
+            'message' => ['key' => $key],
+            'convertToMp4' => false,
+        ]);
+    }
+
+    /**
+     * Blue ticks for received messages.
+     *
+     * @param  array<int, array{remoteJid: string, id: string, fromMe?: bool, participant?: string}>  $messages
+     */
+    public function markMessageAsRead(string $instanceName, array $messages): array
+    {
+        return $this->request('POST', $this->instancePath('/chat/markMessageAsRead', $instanceName), [
+            'readMessages' => array_map(fn (array $m) => ['fromMe' => false, ...$m], $messages),
+        ]);
+    }
+
+    /**
+     * @param  array  $options  Evolution v2 extras, e.g. `quoted` => ['key' => ['id' => ...], 'message' => ['conversation' => ...]],
+     *                          `mentioned` => [jids], `linkPreview`, `delay`.
+     */
     public function sendText(string $instanceName, string $number, string $text, array $options = []): array
     {
         return $this->request('POST', $this->instancePath('/message/sendText', $instanceName), array_merge([

@@ -13,6 +13,7 @@ class BotKnowledgeChunk extends Model
         'chunk_index',
         'content',
         'embedding',
+        'embedding_model',
         'token_estimate',
     ];
 

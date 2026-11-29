@@ -7,21 +7,30 @@ use App\Models\BotDomain;
 use App\Models\BotTopic;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
+use Inertia\Inertia;
+use Inertia\Response;
 
 class BotTopicController extends Controller
 {
-    public function index()
+    public function index(): Response
     {
-        $topics = BotTopic::with('domain')->ordered()->paginate(20);
+        $topics = BotTopic::with('domain')->ordered()->paginate(20)->withQueryString()
+            ->through(fn (BotTopic $topic) => [
+                'id' => $topic->id,
+                'name' => $topic->name,
+                'domain_name' => $topic->domain?->name,
+                'keywords_excerpt' => Str::limit(implode('، ', $topic->keywordsList()), 60),
+                'is_active' => (bool) $topic->is_active,
+            ]);
 
-        return view('admin.pages.bot-knowledge.topics.index', compact('topics'));
+        return Inertia::render('BotKnowledge/Topics/Index', compact('topics'));
     }
 
-    public function create()
+    public function create(): Response
     {
-        $domains = BotDomain::active()->ordered()->get();
-
-        return view('admin.pages.bot-knowledge.topics.create', compact('domains'));
+        return Inertia::render('BotKnowledge/Topics/Form', [
+            'domains' => $this->domainOptions(),
+        ]);
     }
 
     public function store(Request $request)
@@ -34,11 +43,28 @@ class BotTopicController extends Controller
             ->with('success', 'تم إنشاء الموضوع بنجاح.');
     }
 
-    public function edit(BotTopic $topic)
+    public function edit(BotTopic $topic): Response
     {
-        $domains = BotDomain::active()->ordered()->get();
+        return Inertia::render('BotKnowledge/Topics/Form', [
+            'domains' => $this->domainOptions(),
+            'topic' => [
+                'id' => $topic->id,
+                'bot_domain_id' => $topic->bot_domain_id,
+                'name' => $topic->name,
+                'keywords' => implode(', ', $topic->keywordsList()),
+                'reply_guidelines' => $topic->reply_guidelines,
+                'sort_order' => $topic->sort_order,
+                'is_active' => (bool) $topic->is_active,
+            ],
+        ]);
+    }
 
-        return view('admin.pages.bot-knowledge.topics.edit', compact('topic', 'domains'));
+    /** @return array<int, array{id: int, name: string}> */
+    protected function domainOptions(): array
+    {
+        return BotDomain::active()->ordered()->get(['id', 'name'])
+            ->map(fn (BotDomain $d) => ['id' => $d->id, 'name' => $d->name])
+            ->all();
     }
 
     public function update(Request $request, BotTopic $topic)

@@ -74,6 +74,7 @@ class MediaMetricsService
                 ->limit(10)
                 ->get()
                 ->map(fn($c) => [
+                    'id' => $c->id,
                     'media_id' => $c->media_id,
                     'type' => $c->type,
                     'error' => $c->error,

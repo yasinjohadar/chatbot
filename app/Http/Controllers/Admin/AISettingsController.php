@@ -7,6 +7,8 @@ use App\Services\Ai\AiPanelConfigService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Log;
+use Inertia\Inertia;
+use Inertia\Response;
 
 class AISettingsController extends Controller
 {
@@ -14,7 +16,7 @@ class AISettingsController extends Controller
         protected AiPanelConfigService $panelConfig
     ) {}
 
-    public function index()
+    public function index(): Response
     {
         $this->panelConfig->ensurePanelFile();
 
@@ -22,24 +24,39 @@ class AISettingsController extends Controller
         $defaults = require config_path('ai.defaults.php');
 
         $supportedProviders = config('ai.supported_providers', []);
-        $providerLabels = config('ai.provider_labels', []);
-        $capabilityLabels = config('ai.capability_labels', []);
 
-        $providerConfigs = [];
+        // Only what the page shows: never send stored keys to the browser.
+        $providers = [];
         foreach ($supportedProviders as $slug) {
-            $providerConfigs[$slug] = array_merge(
+            $cfg = array_merge(
                 $defaults['providers'][$slug] ?? ['driver' => $slug],
                 $panel['providers'][$slug] ?? []
             );
+            $providers[] = [
+                'slug' => $slug,
+                'has_key' => ! empty($cfg['has_key']),
+                'has_url' => ! empty($defaults['providers'][$slug]['url']),
+                'url' => (string) ($cfg['url'] ?? $defaults['providers'][$slug]['url'] ?? ''),
+            ];
         }
 
-        return view('admin.ai.settings.index', [
-            'panel' => $panel,
-            'defaults' => $defaults,
-            'providerConfigs' => $providerConfigs,
-            'supportedProviders' => $supportedProviders,
-            'providerLabels' => $providerLabels,
-            'capabilityLabels' => $capabilityLabels,
+        $models = [];
+        foreach (array_keys(config('ai.capability_labels', [])) as $key) {
+            $models[$key] = (string) ($panel['models'][$key] ?? $defaults['models'][$key] ?? '');
+        }
+
+        return Inertia::render('Ai/Settings', [
+            'settings' => [
+                'default' => (string) ($panel['default'] ?? $defaults['default'] ?? ''),
+                'default_for_images' => (string) ($panel['default_for_images'] ?? $defaults['default_for_images'] ?? ''),
+                'default_for_embeddings' => (string) ($panel['default_for_embeddings'] ?? $defaults['default_for_embeddings'] ?? ''),
+                'default_for_audio' => (string) ($panel['default_for_audio'] ?? $defaults['default_for_audio'] ?? ''),
+                'request_timeout' => (int) ($panel['request_timeout'] ?? $defaults['request_timeout'] ?? 300),
+                'models' => (object) $models,
+            ],
+            'providers' => $providers,
+            'providerLabels' => (object) config('ai.provider_labels', []),
+            'capabilityLabels' => (object) config('ai.capability_labels', []),
             'panelExists' => $this->panelConfig->panelExists(),
             'panelPath' => $this->panelConfig->panelPath(),
         ]);

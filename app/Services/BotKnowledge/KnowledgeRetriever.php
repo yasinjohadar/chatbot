@@ -4,10 +4,14 @@ namespace App\Services\BotKnowledge;
 
 use App\Models\BotKnowledgeChunk;
 use App\Models\BotKnowledgeSource;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 
 class KnowledgeRetriever
 {
+    /** Chunks scored per DB round-trip (embeddings are JSON; MySQL 5.7 has no vector index). */
+    private const BATCH = 500;
+
     public function __construct(
         private EmbeddingService $embeddings,
     ) {}
@@ -15,9 +19,10 @@ class KnowledgeRetriever
     /**
      * Retrieve top-K relevant chunks for a user question.
      *
+     * @param  string|null  $audience  customer | technical — also includes sources marked "both"; null = all.
      * @return Collection<int, BotKnowledgeChunk>
      */
-    public function retrieve(string $question, int $limit = 6, float $minScore = 0.25): Collection
+    public function retrieve(string $question, int $limit = 6, float $minScore = 0.25, ?string $audience = null): Collection
     {
         $question = trim($question);
         if ($question === '') {
@@ -26,33 +31,47 @@ class KnowledgeRetriever
 
         $queryEmbedding = $this->embeddings->embed($question);
         if ($queryEmbedding === null) {
-            // Fallback: keyword contains search when embeddings unavailable
-            return $this->keywordFallback($question, $limit);
+            return $this->keywordFallback($question, $limit, $audience);
         }
 
-        $chunks = BotKnowledgeChunk::query()
-            ->withEmbedding()
-            ->whereHas('source', fn ($q) => $q->active()->where('sync_status', BotKnowledgeSource::STATUS_READY))
-            ->with(['page:id,title,url', 'source:id,name'])
-            ->latest('id')
-            ->limit(400)
-            ->get();
+        $dimensions = count($queryEmbedding);
+        $best = [];
 
-        if ($chunks->isEmpty()) {
+        // Score every eligible chunk in batches, keeping only the current top-K in memory.
+        $this->eligibleChunks($audience)
+            ->withEmbedding()
+            ->select(['id', 'bot_knowledge_source_id', 'bot_knowledge_page_id', 'embedding'])
+            ->chunkById(self::BATCH, function ($chunks) use ($queryEmbedding, $dimensions, $minScore, $limit, &$best) {
+                foreach ($chunks as $chunk) {
+                    $vector = $chunk->embedding ?? [];
+                    // Vectors from a different embedding model are not comparable.
+                    if (count($vector) !== $dimensions) {
+                        continue;
+                    }
+
+                    $score = $this->embeddings->cosineSimilarity($queryEmbedding, $vector);
+                    if ($score < $minScore) {
+                        continue;
+                    }
+
+                    $best[$chunk->id] = $score;
+                }
+
+                arsort($best);
+                $best = array_slice($best, 0, $limit, true);
+            });
+
+        if ($best === []) {
             return collect();
         }
 
-        $scored = $chunks->map(function (BotKnowledgeChunk $chunk) use ($queryEmbedding) {
-            $score = $this->embeddings->cosineSimilarity($queryEmbedding, $chunk->embedding ?? []);
+        $chunks = BotKnowledgeChunk::query()
+            ->with(['page:id,title,url', 'source:id,name'])
+            ->whereIn('id', array_keys($best))
+            ->get()
+            ->keyBy('id');
 
-            return ['chunk' => $chunk, 'score' => $score];
-        })
-            ->filter(fn ($row) => $row['score'] >= $minScore)
-            ->sortByDesc('score')
-            ->take($limit)
-            ->values();
-
-        return $scored->pluck('chunk');
+        return collect(array_keys($best))->map(fn ($id) => $chunks->get($id))->filter()->values();
     }
 
     /**
@@ -85,7 +104,18 @@ class KnowledgeRetriever
         return implode("\n\n", $lines);
     }
 
-    protected function keywordFallback(string $question, int $limit): Collection
+    /** Chunks from active, synced sources visible to the given audience. */
+    protected function eligibleChunks(?string $audience): Builder
+    {
+        return BotKnowledgeChunk::query()->whereHas('source', function ($q) use ($audience) {
+            $q->active()->where('sync_status', BotKnowledgeSource::STATUS_READY);
+            if ($audience !== null) {
+                $q->whereIn('audience', [$audience, BotKnowledgeSource::AUDIENCE_BOTH]);
+            }
+        });
+    }
+
+    protected function keywordFallback(string $question, int $limit, ?string $audience): Collection
     {
         $terms = collect(preg_split('/\s+/u', mb_strtolower($question)) ?: [])
             ->filter(fn ($t) => mb_strlen($t) >= 3)
@@ -96,16 +126,15 @@ class KnowledgeRetriever
             return collect();
         }
 
-        $query = BotKnowledgeChunk::query()
-            ->whereHas('source', fn ($q) => $q->active())
-            ->with(['page:id,title,url', 'source:id,name']);
-
-        $query->where(function ($q) use ($terms) {
-            foreach ($terms as $term) {
-                $q->orWhere('content', 'like', '%'.$term.'%');
-            }
-        });
-
-        return $query->latest('id')->limit($limit)->get();
+        return $this->eligibleChunks($audience)
+            ->with(['page:id,title,url', 'source:id,name'])
+            ->where(function ($q) use ($terms) {
+                foreach ($terms as $term) {
+                    $q->orWhere('content', 'like', '%'.$term.'%');
+                }
+            })
+            ->latest('id')
+            ->limit($limit)
+            ->get();
     }
 }

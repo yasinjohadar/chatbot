@@ -4,14 +4,28 @@ namespace App\Services\WhatsApp\AutoReply;
 
 use App\Jobs\ProcessWhatsAppAutoReplyJob;
 use App\Models\EvolutionInstance;
+use App\Models\WhatsAppChat;
 use App\Models\WhatsAppMessage;
-use App\Services\WhatsApp\Evolution\EvolutionRotatingSendService;
-use App\Services\WhatsApp\SendWhatsAppMessage;
+use App\Services\WhatsApp\AutoResponder\AssistantRunner;
+use App\Services\WhatsApp\AutoResponder\AutoResponderSender;
+use App\Services\WhatsApp\AutoResponder\BotIdentity;
+use App\Services\WhatsApp\AutoResponder\InboundMedia;
 use App\Services\WhatsApp\WhatsAppSettingsService;
-use App\Support\WhatsAppRecipientNormalizer;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Laravel\Ai\Messages\AssistantMessage;
+use Laravel\Ai\Messages\UserMessage;
 
+/**
+ * Professional WhatsApp auto-responder.
+ *
+ * - Private chats: customer-service assistant (knowledge base, marketing facts, official sites, handoff).
+ * - Groups: technical assistant, only when the bot is @mentioned or someone replies to one of its messages.
+ * - The bot stays quiet while paused (staff typed on the phone, or a handoff is pending).
+ *
+ * Messages are debounced per conversation (per chat, and per member in groups) before one reply is sent.
+ */
 class WhatsAppAutoReplyService
 {
     private const BUFFER_PREFIX = 'auto_reply_buffer:';
@@ -20,146 +34,84 @@ class WhatsAppAutoReplyService
 
     private const COOLDOWN_PREFIX = 'auto_reply_cooldown:';
 
+    private const MEDIA_ONLY_REPLY = 'شكراً لرسالتك، أرسل سؤالك كتابةً من فضلك حتى نتمكن من مساعدتك.';
+
     public function __construct(
         private WhatsAppSettingsService $settingsService,
-        private WhatsAppAutoReplyAiGenerator $aiGenerator,
         private WhatsAppAutoReplyHumanizer $humanizer,
-        private WhatsAppAutoReplyPresenceService $presenceService,
-        private EvolutionRotatingSendService $rotatingSendService,
-        private SendWhatsAppMessage $sendService,
+        private AssistantRunner $assistant,
+        private AutoResponderSender $sender,
+        private BotIdentity $bot,
+        private InboundMedia $media,
     ) {}
 
     /**
-     * Queue debounced auto-reply for an inbound message.
+     * Queue a debounced reply for an inbound message if the bot should answer it.
      */
     public function scheduleForReply(WhatsAppMessage $message): void
     {
-        $message->loadMissing('contact');
+        $message->loadMissing(['contact', 'chat']);
+        $settings = $this->settingsService->getAutoReplySettings();
 
-        if (! $this->passesInboundGate($message, $settings = $this->settingsService->getAutoReplySettings())) {
+        if (! $this->passesInboundGate($message, $settings)) {
             return;
         }
 
-        $contactId = (int) $message->contact_id;
-        $bufferKey = self::BUFFER_PREFIX.$contactId;
-        $runAtKey = self::RUN_AT_PREFIX.$contactId;
+        $key = self::conversationKey($message);
+        $buffer = Cache::get(self::BUFFER_PREFIX.$key, []);
+        $buffer[] = $message->id;
+        Cache::put(self::BUFFER_PREFIX.$key, array_values(array_unique($buffer)), now()->addMinutes(10));
 
-        $buffer = Cache::get($bufferKey, [
-            'message_ids' => [],
-            'instance' => $this->resolveInboundInstance($message),
-            'reply_jid' => $this->resolveReplyJid($message),
-        ]);
+        $debounce = max(1, (int) ($settings['auto_reply_debounce_seconds'] ?? 8));
+        $runAt = now()->addSeconds($debounce);
+        Cache::put(self::RUN_AT_PREFIX.$key, $runAt->timestamp, $runAt->copy()->addMinutes(10));
 
-        if (! in_array($message->id, $buffer['message_ids'], true)) {
-            $buffer['message_ids'][] = $message->id;
-        }
-        $buffer['instance'] = $this->resolveInboundInstance($message) ?: ($buffer['instance'] ?? '');
-        $buffer['reply_jid'] = $this->resolveReplyJid($message) ?: ($buffer['reply_jid'] ?? '');
+        ProcessWhatsAppAutoReplyJob::dispatch($key)->delay($runAt);
 
-        Cache::put($bufferKey, $buffer, now()->addMinutes(10));
-
-        $debounceSeconds = max(1, (int) ($settings['auto_reply_debounce_seconds'] ?? 8));
-        $runAt = now()->addSeconds($debounceSeconds);
-        Cache::put($runAtKey, $runAt->timestamp, $runAt->copy()->addMinutes(10));
-
-        ProcessWhatsAppAutoReplyJob::dispatch($contactId)
-            ->delay($runAt)
-            ->onQueue('whatsapp');
-
-        Log::channel('whatsapp')->info('AutoReply: debounced job scheduled', [
-            'contact_id' => $contactId,
-            'message_id' => $message->id,
-            'debounce_seconds' => $debounceSeconds,
-            'instance' => $buffer['instance'] ?: null,
-        ]);
+        Log::channel('whatsapp')->info('AutoReply: debounced job scheduled', ['conversation' => $key, 'message_id' => $message->id]);
     }
 
-    public function secondsUntilAutoReplyReady(int $contactId): int
+    /** "chatId" for private chats, "chatId:senderJid" in groups (each member gets their own answer). */
+    public static function conversationKey(WhatsAppMessage $message): string
     {
-        $runAt = (int) Cache::get(self::RUN_AT_PREFIX.$contactId, 0);
-
-        return max(0, $runAt - time());
+        return $message->is_group ? $message->chat_id.':'.$message->sender_jid : (string) $message->chat_id;
     }
 
-    public function shouldDeferAutoReply(int $contactId): bool
+    public function secondsUntilAutoReplyReady(string $conversationKey): int
     {
-        return $this->secondsUntilAutoReplyReady($contactId) > 0;
+        return max(0, (int) Cache::get(self::RUN_AT_PREFIX.$conversationKey, 0) - time());
+    }
+
+    public function shouldDeferAutoReply(string $conversationKey): bool
+    {
+        return $this->secondsUntilAutoReplyReady($conversationKey) > 0;
     }
 
     /**
-     * Process debounced messages for a contact (called from job).
+     * Answer the buffered messages of one conversation (called from the job).
      */
-    public function processContact(int $contactId): void
+    public function processConversation(string $conversationKey): void
     {
         $settings = $this->settingsService->getAutoReplySettings();
-        $bufferKey = self::BUFFER_PREFIX.$contactId;
-        $runAtKey = self::RUN_AT_PREFIX.$contactId;
+        $messageIds = Cache::pull(self::BUFFER_PREFIX.$conversationKey, []);
+        Cache::forget(self::RUN_AT_PREFIX.$conversationKey);
 
-        $buffer = Cache::pull($bufferKey, ['message_ids' => [], 'instance' => '', 'reply_jid' => '']);
-        Cache::forget($runAtKey);
-
-        $messageIds = array_values(array_unique(array_filter($buffer['message_ids'] ?? [])));
-        if ($messageIds === []) {
+        if ($messageIds === [] || Cache::has(self::COOLDOWN_PREFIX.$conversationKey)) {
             return;
         }
 
-        $cooldownKey = self::COOLDOWN_PREFIX.$contactId;
-        if (Cache::has($cooldownKey)) {
-            Log::channel('whatsapp')->info('AutoReply: skipped — contact cooldown active', [
-                'contact_id' => $contactId,
-            ]);
+        $messages = WhatsAppMessage::query()->with(['contact', 'chat'])->whereIn('id', $messageIds)
+            ->where('direction', WhatsAppMessage::DIRECTION_INBOUND)->orderBy('id')->get();
+        $last = $messages->last();
+        $chat = $last?->chat;
 
+        // Re-check: staff may have stepped in, or settings changed, during the debounce window.
+        if (! $last || ! $chat || ! $this->passesInboundGate($last, $settings)) {
             return;
         }
 
-        $messages = WhatsAppMessage::query()
-            ->with('contact')
-            ->whereIn('id', $messageIds)
-            ->where('direction', WhatsAppMessage::DIRECTION_INBOUND)
-            ->orderBy('id')
-            ->get();
-
-        if ($messages->isEmpty()) {
-            return;
-        }
-
-        $first = $messages->first();
-        if (! $this->passesInboundGate($first, $settings)) {
-            return;
-        }
-
-        $supportInstance = $this->resolveSupportInstance($settings);
-        $instanceName = ($buffer['instance'] ?? '') ?: $this->resolveInboundInstance($first);
-        if ($instanceName === '') {
-            $instanceName = $supportInstance;
-        }
-        if (! $this->inboundBelongsToSupportInstance($first, $supportInstance, $instanceName)) {
-            Log::channel('whatsapp')->warning('AutoReply: skipped — instance mismatch at send', [
-                'instance' => $instanceName,
-                'configured' => $supportInstance,
-            ]);
-
-            return;
-        }
-        $instanceName = $supportInstance;
-
-        $contact = $first->contact;
-        if (! $contact) {
-            return;
-        }
-
-        $recipient = ($buffer['reply_jid'] ?? '') ?: $this->resolveReplyJid($first) ?: $contact->wa_id;
-
-        $incomingBodies = $messages
-            ->pluck('body')
-            ->map(fn ($b) => trim((string) $b))
-            ->filter()
-            ->values()
-            ->all();
-
-        if ($incomingBodies === []) {
-            return;
-        }
+        $instance = $this->resolveSupportInstance($settings);
+        $this->sender->markRead($instance, $chat, $messages);
 
         $initialDelay = $this->humanizer->randomInitialDelaySeconds(
             (int) ($settings['auto_reply_initial_delay_min'] ?? 2),
@@ -169,13 +121,9 @@ class WhatsAppAutoReplyService
             sleep($initialDelay);
         }
 
-        $useAi = (bool) ($settings['auto_reply_use_ai'] ?? false);
-        $replyText = $useAi
-            ? $this->aiGenerator->generate($settings, $incomingBodies)
-            : ($settings['auto_reply_message'] ?? 'شكراً لك، تم استلام رسالتك. سنرد عليك قريباً.');
-
-        if ($replyText === null || trim($replyText) === '') {
-            $replyText = $settings['auto_reply_message'] ?? 'شكراً لك، تم استلام رسالتك. سنرد عليك قريباً.';
+        $replyText = $this->composeReply($chat, $messages, $settings, $instance);
+        if ($replyText === null) {
+            return;
         }
 
         $chunks = $this->humanizer->splitIntoChunks(
@@ -183,204 +131,210 @@ class WhatsAppAutoReplyService
             (int) ($settings['auto_reply_chunk_max_chars'] ?? 350),
             (int) ($settings['auto_reply_max_chunks'] ?? 3),
         );
-
-        if ($chunks === []) {
-            return;
-        }
-
-        if (! WhatsAppRecipientNormalizer::isReplyableRecipient($recipient)) {
-            Log::channel('whatsapp')->warning('AutoReply: skipped — non-replyable recipient', [
-                'recipient' => $recipient,
-                'contact_wa_id' => $contact->wa_id,
-            ]);
-
-            return;
-        }
-
         $typingMs = $this->humanizer->typingDelayMs((int) ($settings['auto_reply_typing_duration'] ?? 3));
 
-        foreach ($chunks as $chunk) {
-            try {
-                if ($instanceName !== '' && ($settings['whatsapp_provider'] ?? '') === 'evolution') {
-                    $this->presenceService->sendComposing($instanceName, $recipient, $typingMs);
-                    usleep($typingMs * 1000);
+        foreach ($chunks as $i => $chunk) {
+            $this->sender->typing($instance, $chat, $typingMs);
+            // In groups, only the first part quotes the question and mentions the asker.
+            $this->sender->sendText($instance, $chat, $chunk, $i === 0 ? $last : null);
+        }
+
+        Cache::put(self::COOLDOWN_PREFIX.$conversationKey, 1, now()->addSeconds(max(1, (int) ($settings['auto_reply_contact_cooldown'] ?? 45))));
+
+        Log::channel('whatsapp')->info('AutoReply: sent', ['conversation' => $conversationKey, 'chunks' => count($chunks), 'group' => $chat->is_group]);
+    }
+
+    /**
+     * @param  Collection<int, WhatsAppMessage>  $messages
+     */
+    private function composeReply(WhatsAppChat $chat, Collection $messages, array $settings, string $instance): ?string
+    {
+        $fallback = trim((string) ($settings['auto_reply_message'] ?? '')) ?: 'شكراً لك، تم استلام رسالتك. سنرد عليك قريباً.';
+        $useAi = (bool) ($settings['auto_reply_use_ai'] ?? false);
+
+        [$question, $attachments] = $useAi ? $this->understand($messages, $settings, $instance) : [
+            $messages->pluck('body')->map(fn ($b) => trim((string) $b))->filter()->implode("\n"),
+            [],
+        ];
+
+        if ($question === '' && $attachments === []) {
+            // Media we could not understand: politely ask for text in private chats; stay silent in groups.
+            return $chat->is_group ? null : self::MEDIA_ONLY_REPLY;
+        }
+
+        if (! $useAi) {
+            return $chat->is_group ? null : $fallback;
+        }
+
+        if ($question === '') {
+            $question = 'أرسل المستخدم صورة بدون تعليق. صف ما فيها باختصار إن كان له علاقة بخدماتنا أو بسؤال تقني، واسأله كيف يمكنك المساعدة.';
+        }
+
+        $mode = $chat->is_group ? AssistantRunner::MODE_TECHNICAL : AssistantRunner::MODE_CUSTOMER;
+        $question = $chat->is_group ? $this->withoutBotMention($question) : $question;
+        $reply = $this->assistant->reply($mode, $question, $this->history($chat, $messages, $settings), $settings, $chat, $attachments);
+
+        if ($reply->text !== null) {
+            return $reply->text;
+        }
+
+        if ($reply->handoffRequested()) {
+            return (string) ($settings['auto_reply_handoff_message'] ?? $fallback);
+        }
+
+        // AI failure: a generic acknowledgement in private chats, silence in groups.
+        return $chat->is_group ? null : $fallback;
+    }
+
+    /**
+     * Turn the buffered messages into the question text + attachments:
+     * voice notes are transcribed, images are attached (their caption stays in the text).
+     *
+     * @param  Collection<int, WhatsAppMessage>  $messages
+     * @return array{0: string, 1: array}
+     */
+    private function understand(Collection $messages, array $settings, string $instance): array
+    {
+        $texts = [];
+        $attachments = [];
+
+        foreach ($messages as $message) {
+            $body = trim((string) $message->body);
+
+            if ($message->type === 'audio' && $body === '' && ($settings['auto_reply_voice_enabled'] ?? true)) {
+                $body = (string) $this->media->transcribe($message, $instance);
+            } elseif ($message->type === 'image' && ($settings['auto_reply_images_enabled'] ?? true)) {
+                if ($image = $this->media->imageAttachment($message, $instance)) {
+                    $attachments[] = $image;
                 }
+            }
 
-                if ($instanceName !== '') {
-                    $this->rotatingSendService->waitBeforeSend($instanceName);
-                }
-
-                $this->sendService->sendTextSync(
-                    $recipient,
-                    $chunk,
-                    false,
-                    true,
-                    $instanceName !== '' ? $instanceName : null,
-                );
-            } catch (\Throwable $e) {
-                Log::channel('whatsapp')->error('AutoReply: send chunk failed', [
-                    'contact_id' => $contactId,
-                    'recipient' => $recipient,
-                    'instance' => $instanceName,
-                    'error' => $e->getMessage(),
-                ]);
-
-                throw $e;
+            if ($body !== '') {
+                $texts[] = $body;
             }
         }
 
-        $cooldownSeconds = max(1, (int) ($settings['auto_reply_contact_cooldown'] ?? 45));
-        Cache::put($cooldownKey, 1, now()->addSeconds($cooldownSeconds));
-
-        Log::channel('whatsapp')->info('AutoReply: sent', [
-            'contact_id' => $contactId,
-            'instance' => $instanceName,
-            'chunks' => count($chunks),
-            'used_ai' => $useAi,
-            'initial_delay' => $initialDelay,
-        ]);
+        return [implode("\n", $texts), $attachments];
     }
 
     /**
-     * Full pipeline test send to a specific number (admin).
+     * Previous turns of the conversation for the assistant's memory.
+     *
+     * @param  Collection<int, WhatsAppMessage>  $current
+     * @return array<int, UserMessage|AssistantMessage>
      */
-    public function testSend(array $settings, string $to, string $question): void
+    private function history(WhatsAppChat $chat, Collection $current, array $settings): array
     {
-        $instanceName = $this->resolveSupportInstance($settings);
-        if ($instanceName === '') {
-            throw new \InvalidArgumentException('لم يُحدَّد Instance الدعم — اختره من إعدادات الرد التلقائي.');
+        $limit = (int) ($settings['auto_reply_history_messages'] ?? 12);
+        if ($limit === 0) {
+            return [];
         }
 
-        $useAi = (bool) ($settings['auto_reply_use_ai'] ?? false);
-        $replyText = $useAi
-            ? $this->aiGenerator->generate($settings, [$question])
-            : ($settings['auto_reply_message'] ?? 'شكراً لك، تم استلام رسالتك. سنرد عليك قريباً.');
+        return WhatsAppMessage::query()
+            ->where('chat_id', $chat->id)
+            ->where('id', '<', $current->first()->id)
+            ->whereNotNull('body')
+            ->latest('id')
+            ->limit($limit)
+            ->get()
+            ->reverse()
+            ->map(function (WhatsAppMessage $m) use ($chat) {
+                if ($m->direction === WhatsAppMessage::DIRECTION_OUTBOUND) {
+                    return new AssistantMessage((string) $m->body);
+                }
 
-        if ($replyText === null || trim($replyText) === '') {
-            $replyText = $settings['auto_reply_message'] ?? 'شكراً لك، تم استلام رسالتك. سنرد عليك قريباً.';
-        }
+                // Groups: keep who said what.
+                return new UserMessage($chat->is_group ? ($m->sender_name ?: 'عضو').': '.$m->body : (string) $m->body);
+            })
+            ->values()
+            ->all();
+    }
 
-        $chunks = $this->humanizer->splitIntoChunks(
-            $replyText,
-            (int) ($settings['auto_reply_chunk_max_chars'] ?? 350),
-            (int) ($settings['auto_reply_max_chunks'] ?? 3),
-        );
-
-        $typingMs = $this->humanizer->typingDelayMs((int) ($settings['auto_reply_typing_duration'] ?? 3));
-        $initialDelay = $this->humanizer->randomInitialDelaySeconds(
-            (int) ($settings['auto_reply_initial_delay_min'] ?? 2),
-            (int) ($settings['auto_reply_initial_delay_max'] ?? 5),
-        );
-        if ($initialDelay > 0) {
-            sleep($initialDelay);
-        }
-
-        foreach ($chunks as $chunk) {
-            $this->presenceService->sendComposing($instanceName, $to, $typingMs);
-            usleep($typingMs * 1000);
-            $this->rotatingSendService->waitBeforeSend($instanceName);
-            $this->sendService->sendTextSync($to, $chunk, false, true, $instanceName);
-        }
+    private function withoutBotMention(string $text): string
+    {
+        return trim(preg_replace('/@\d{6,}/u', '', $text) ?? $text) ?: $text;
     }
 
     public function passesInboundGate(WhatsAppMessage $message, ?array $settings = null): bool
     {
         $settings ??= $this->settingsService->getAutoReplySettings();
-
-        if ($message->direction !== WhatsAppMessage::DIRECTION_INBOUND) {
-            return false;
-        }
-
-        if ($message->type !== 'text') {
-            Log::channel('whatsapp')->info('AutoReply: skipped — non-text message', ['type' => $message->type]);
+        $chat = $message->chat;
+        $skip = function (string $reason) use ($message) {
+            Log::channel('whatsapp')->info('AutoReply: skipped — '.$reason, ['message_id' => $message->id]);
 
             return false;
-        }
+        };
 
-        if (trim((string) ($message->body ?? '')) === '') {
-            Log::channel('whatsapp')->info('AutoReply: skipped — empty message body');
-
+        if ($message->direction !== WhatsAppMessage::DIRECTION_INBOUND || ! $chat) {
             return false;
         }
-
-        if (! ($settings['whatsapp_enabled'] ?? false)) {
-            Log::channel('whatsapp')->info('AutoReply: skipped — WhatsApp disabled');
-
-            return false;
+        if (! ($settings['whatsapp_enabled'] ?? false) || ! ($settings['auto_reply'] ?? false)) {
+            return $skip('auto-reply disabled');
         }
 
-        if (! ($settings['auto_reply'] ?? false)) {
-            Log::channel('whatsapp')->info('AutoReply: skipped — auto_reply disabled');
-
-            return false;
+        $support = $this->resolveSupportInstance($settings);
+        if ($support === '') {
+            return $skip('no support instance configured');
+        }
+        if (! $this->inboundBelongsToSupportInstance($message, $support)) {
+            return $skip('not received on the support instance');
+        }
+        if ($chat->isBotPaused()) {
+            return $skip('bot paused for this chat ('.$chat->paused_reason.')');
         }
 
-        if (($settings['whatsapp_provider'] ?? '') !== 'evolution') {
-            Log::channel('whatsapp')->info('AutoReply: skipped — provider is not evolution');
-
-            return false;
+        $hasText = trim((string) $message->body) !== '';
+        if (! $hasText && ! in_array($message->type, ['audio', 'image', 'video', 'document'], true)) {
+            return $skip('nothing to answer');
         }
 
-        $supportInstance = $this->resolveSupportInstance($settings);
-        if ($supportInstance === '') {
-            Log::channel('whatsapp')->info('AutoReply: skipped — no support instance configured');
-
-            return false;
+        if (! $chat->is_group) {
+            return ($settings['auto_reply_private_enabled'] ?? true) ? true : $skip('private replies disabled');
         }
 
-        $inboundInstance = $this->resolveInboundInstance($message);
-        if ($inboundInstance !== '' && ! $this->inboundBelongsToSupportInstance($message, $supportInstance, $inboundInstance)) {
-            Log::channel('whatsapp')->info('AutoReply: skipped — instance mismatch', [
-                'inbound' => $inboundInstance,
-                'configured' => $supportInstance,
-            ]);
-
-            return false;
+        if (! ($settings['auto_reply_groups_enabled'] ?? false)) {
+            return $skip('group replies disabled');
+        }
+        $allowed = $settings['auto_reply_allowed_groups'] ?? [];
+        if ($allowed !== [] && ! in_array($chat->chat_jid, $allowed, true)) {
+            return $skip('group not in allow-list');
         }
 
-        $contact = $message->contact;
-        $replyJid = $this->resolveReplyJid($message) ?: $contact?->wa_id;
-        if (! $contact || ! $replyJid || ! WhatsAppRecipientNormalizer::isReplyableRecipient($replyJid)) {
-            Log::channel('whatsapp')->info('AutoReply: skipped — non-replyable recipient', [
-                'wa_id' => $contact?->wa_id,
-                'reply_jid' => $replyJid,
-            ]);
-
-            return false;
-        }
-
-        return true;
+        // Text, an image caption or a voice note — answered only when addressed to the bot (mention / reply).
+        return $this->addressesBot($message, $support) ? true : $skip('group message not addressed to the bot');
     }
 
-    public function resolveInboundInstance(WhatsAppMessage $message): string
+    /** In a group: the bot is @mentioned, or the message replies to one of the bot's messages. */
+    public function addressesBot(WhatsAppMessage $message, string $instanceName): bool
     {
         $payload = $message->payload ?? [];
 
-        return (string) ($payload['evolution_instance_name'] ?? $payload['instance'] ?? '');
-    }
+        foreach ((array) ($payload['mentioned_jids'] ?? []) as $jid) {
+            if ($this->bot->isBot($instanceName, $jid)) {
+                return true;
+            }
+        }
 
-    public function resolveReplyJid(WhatsAppMessage $message): string
-    {
-        $payload = $message->payload ?? [];
+        if ($message->quoted_message_id) {
+            if ($this->bot->isBot($instanceName, $payload['quoted_participant'] ?? null)) {
+                return true;
+            }
 
-        return (string) (
-            $payload['evolution_reply_jid']
-            ?? $payload['evolution_remote_jid_alt']
-            ?? $payload['evolution_remote_jid']
-            ?? ''
-        );
+            return WhatsAppMessage::query()
+                ->where('direction', WhatsAppMessage::DIRECTION_OUTBOUND)
+                ->where('meta_message_id', $message->quoted_message_id)
+                ->where('source', WhatsAppMessage::SOURCE_BOT)
+                ->exists();
+        }
+
+        return false;
     }
 
     public function resolveSupportInstance(array $settings): string
     {
-        $configured = trim($settings['auto_reply_evolution_instance'] ?? '');
-        if ($configured !== '') {
-            return $configured;
-        }
+        $configured = trim((string) ($settings['auto_reply_evolution_instance'] ?? ''));
 
-        $all = $this->settingsService->getSettings();
-
-        return trim($all['evolution_instance_name'] ?? '');
+        return $configured !== '' ? $configured : trim((string) ($settings['evolution_instance_name'] ?? $this->settingsService->getSettings()['evolution_instance_name'] ?? ''));
     }
 
     public function instancesMatch(string $a, string $b): bool
@@ -388,44 +342,22 @@ class WhatsAppAutoReplyService
         $a = $this->normalizeInstanceName($a);
         $b = $this->normalizeInstanceName($b);
 
-        if ($a === '' || $b === '') {
-            return false;
-        }
-
-        return $a === $b;
+        return $a !== '' && $a === $b;
     }
 
-    public function inboundBelongsToSupportInstance(WhatsAppMessage $message, string $supportInstance, ?string $inboundInstance = null): bool
+    public function inboundBelongsToSupportInstance(WhatsAppMessage $message, string $supportInstance): bool
     {
-        $supportInstance = trim($supportInstance);
-        if ($supportInstance === '') {
-            return false;
-        }
-
-        $inboundInstance = $inboundInstance ?? $this->resolveInboundInstance($message);
-        if ($inboundInstance === '') {
-            return true;
-        }
-
-        if ($this->instancesMatch($inboundInstance, $supportInstance)) {
-            return true;
-        }
-
         $payload = $message->payload ?? [];
-        $instanceUuid = (string) (
-            $payload['evolution_instance_uuid']
-            ?? data_get($payload, 'provider_payload.instanceId')
-            ?? ''
-        );
+        $inbound = (string) ($payload['evolution_instance_name'] ?? $payload['instance'] ?? '');
+        if ($inbound === '' || $this->instancesMatch($inbound, $supportInstance)) {
+            return true;
+        }
 
-        if ($instanceUuid !== '') {
-            $mappedName = EvolutionInstance::query()
-                ->where('evolution_uuid', $instanceUuid)
-                ->value('instance_name');
+        $uuid = (string) ($payload['evolution_instance_uuid'] ?? data_get($payload, 'provider_payload.instanceId') ?? '');
+        if ($uuid !== '') {
+            $name = EvolutionInstance::query()->where('evolution_uuid', $uuid)->value('instance_name');
 
-            if (is_string($mappedName) && $mappedName !== '' && $this->instancesMatch($mappedName, $supportInstance)) {
-                return true;
-            }
+            return is_string($name) && $this->instancesMatch($name, $supportInstance);
         }
 
         return false;
@@ -434,8 +366,7 @@ class WhatsAppAutoReplyService
     private function normalizeInstanceName(string $name): string
     {
         $name = urldecode(trim($name));
-        $name = preg_replace('/\s+/u', ' ', $name) ?? $name;
 
-        return mb_strtolower($name);
+        return mb_strtolower(preg_replace('/\s+/u', ' ', $name) ?? $name);
     }
 }

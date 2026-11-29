@@ -7,7 +7,8 @@ use App\Services\WhatsApp\Evolution\EvolutionService;
 use App\Services\WhatsApp\WhatsAppSettingsService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\View\View;
+use Inertia\Inertia;
+use Inertia\Response;
 
 class EvolutionWebhookAdminController extends Controller
 {
@@ -16,7 +17,7 @@ class EvolutionWebhookAdminController extends Controller
         private WhatsAppSettingsService $settingsService
     ) {}
 
-    public function index(): View
+    public function index(): Response
     {
         $instance = $this->evolutionService->activeInstanceName();
         $webhook = null;
@@ -34,7 +35,7 @@ class EvolutionWebhookAdminController extends Controller
         $webhookBaseUrl = $settings['evolution_webhook_base_url'] ?? '';
         $appUrl = rtrim((string) config('app.url'), '/');
 
-        return view('admin.pages.evolution-api.webhook.index', [
+        return Inertia::render('Evolution/Webhook', [
             'instance' => $instance,
             'webhook' => $webhook,
             'webhookUrl' => $this->evolutionService->webhookUrl($instance),
@@ -45,6 +46,7 @@ class EvolutionWebhookAdminController extends Controller
             'webhookEventsCount' => \App\Models\WhatsAppWebhookEvent::count(),
             'isLocalWebhookUrl' => $this->evolutionService->isLocalWebhookBaseUrl(),
             'usesCustomWebhookBaseUrl' => $webhookBaseUrl !== '',
+            'webhookPathSuffix' => $instance !== '' ? '/api/webhooks/evolution/'.urlencode($instance) : '/api/webhooks/evolution/{instance}',
         ]);
     }
 

@@ -24,11 +24,21 @@ class BotKnowledgeSource extends Model
 
     public const STATUS_FAILED = 'failed';
 
+    /** Which WhatsApp assistant may use this source. */
+    public const AUDIENCE_CUSTOMER = 'customer';
+
+    public const AUDIENCE_TECHNICAL = 'technical';
+
+    public const AUDIENCE_BOTH = 'both';
+
+    public const AUDIENCES = [self::AUDIENCE_CUSTOMER, self::AUDIENCE_TECHNICAL, self::AUDIENCE_BOTH];
+
     protected $fillable = [
         'name',
         'type',
         'source_uri',
         'bot_domain_id',
+        'audience',
         'is_active',
         'max_pages',
         'refresh_hours',

@@ -102,21 +102,38 @@ class EvolutionWebhookParser
 
             $key = $record['key'] ?? [];
             $fromMe = (bool) ($key['fromMe'] ?? $record['fromMe'] ?? false);
-            if ($fromMe) {
-                continue;
-            }
-
             $messageId = (string) ($key['id'] ?? $record['id'] ?? '');
-            $from = $this->resolveSenderJid($key, $record);
-            if ($messageId === '' || $from === '') {
+            $remoteJid = trim((string) ($key['remoteJid'] ?? $record['remoteJid'] ?? ''));
+
+            // Status broadcasts / newsletters are never conversations.
+            if ($messageId === '' || str_ends_with($remoteJid, '@broadcast') || str_ends_with($remoteJid, '@newsletter')) {
                 continue;
             }
 
-            if (WhatsAppRecipientNormalizer::isLikelyGroupRecipient($from)) {
-                continue;
+            $isGroup = WhatsAppRecipientNormalizer::isLikelyGroupRecipient($remoteJid);
+
+            if ($isGroup) {
+                // Group: the chat is the group, the sender is the participant.
+                $chatJid = $remoteJid;
+                $from = $fromMe ? '' : $this->resolveSenderJid($key, $record);
+                if (! $fromMe && $from === '') {
+                    continue;
+                }
+            } else {
+                // Private chat: the conversation is the other person (also when we sent the message).
+                // remoteJidAlt carries the phone JID when remoteJid is a LID.
+                $chatJid = $this->resolveSenderJid(
+                    array_intersect_key($key, array_flip(['remoteJidAlt', 'remoteJid'])),
+                    [],
+                );
+                $from = $fromMe ? '' : $chatJid;
+                if ($chatJid === '') {
+                    continue;
+                }
             }
 
             $message = $record['message'] ?? $record;
+            $context = $this->contextInfo($message) ?: (is_array($record['contextInfo'] ?? null) ? $record['contextInfo'] : []);
             $textBody = (string) (
                 data_get($message, 'conversation')
                 ?? data_get($message, 'extendedTextMessage.text')
@@ -141,17 +158,48 @@ class EvolutionWebhookParser
                 $type = 'location';
             }
 
+            $mentioned = array_values(array_filter(
+                (array) ($context['mentionedJid'] ?? []),
+                fn ($jid) => is_string($jid) && $jid !== '',
+            ));
+
             $items[] = new InboundMessageDTO(
                 messageId: $messageId,
                 from: $from,
                 timestamp: (int) ($record['messageTimestamp'] ?? $record['timestamp'] ?? time()),
                 type: $type,
                 textBody: $textBody !== '' ? $textBody : null,
-                metadata: ['provider_payload' => $record]
+                metadata: ['provider_payload' => $record],
+                chatJid: $chatJid,
+                isGroup: $isGroup,
+                senderName: is_string($record['pushName'] ?? null) && $record['pushName'] !== '' ? $record['pushName'] : null,
+                fromMe: $fromMe,
+                quotedMessageId: is_string($context['stanzaId'] ?? null) && $context['stanzaId'] !== '' ? $context['stanzaId'] : null,
+                quotedParticipant: is_string($context['participant'] ?? null) && $context['participant'] !== '' ? $context['participant'] : null,
+                mentionedJids: $mentioned,
             );
         }
 
         return $items;
+    }
+
+    /**
+     * Baileys puts reply/mention data in `contextInfo` of the concrete message type
+     * (extendedTextMessage, imageMessage, ...) — or at the record level in some Evolution versions.
+     */
+    protected function contextInfo(array $message): array
+    {
+        if (is_array($message['contextInfo'] ?? null)) {
+            return $message['contextInfo'];
+        }
+
+        foreach ($message as $value) {
+            if (is_array($value) && is_array($value['contextInfo'] ?? null)) {
+                return $value['contextInfo'];
+            }
+        }
+
+        return [];
     }
 
     /**

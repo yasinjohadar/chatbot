@@ -8,7 +8,6 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
-use Illuminate\Support\Facades\Log;
 
 class ProcessWhatsAppAutoReplyJob implements ShouldQueue
 {
@@ -18,25 +17,25 @@ class ProcessWhatsAppAutoReplyJob implements ShouldQueue
 
     public int $timeout = 120;
 
-    public string $queue = 'whatsapp';
-
+    /**
+     * @param  string  $conversationKey  see WhatsAppAutoReplyService::conversationKey()
+     */
     public function __construct(
-        public int $contactId,
-    ) {}
+        public string $conversationKey,
+    ) {
+        // Not a typed property: Queueable already declares an untyped $queue (fatal on PHP 8.3).
+        $this->onQueue('whatsapp');
+    }
 
     public function handle(WhatsAppAutoReplyService $autoReplyService): void
     {
-        if ($autoReplyService->shouldDeferAutoReply($this->contactId)) {
-            $wait = $autoReplyService->secondsUntilAutoReplyReady($this->contactId);
-            Log::channel('whatsapp')->info('AutoReply: deferring job for debounce', [
-                'contact_id' => $this->contactId,
-                'wait_seconds' => $wait,
-            ]);
-            $this->release(max(1, $wait));
+        // Newer messages arrived: wait for the debounce window to close.
+        if ($autoReplyService->shouldDeferAutoReply($this->conversationKey)) {
+            $this->release(max(1, $autoReplyService->secondsUntilAutoReplyReady($this->conversationKey)));
 
             return;
         }
 
-        $autoReplyService->processContact($this->contactId);
+        $autoReplyService->processConversation($this->conversationKey);
     }
 }

@@ -3,9 +3,9 @@
 namespace Tests\Unit;
 
 use App\Models\AppStorageConfig;
-use App\Models\Role;
 use App\Models\StorageDiskMapping;
 use App\Models\User;
+use Spatie\Permission\Models\Role;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use Tests\TestCase;
@@ -17,10 +17,7 @@ class AppStorageConfigDestroyBlockedTest extends TestCase
 
     public function test_cannot_delete_storage_config_when_used_as_primary_in_disk_mapping(): void
     {
-        $role = Role::firstOrCreate(
-            ['name' => 'admin', 'guard_name' => 'web'],
-            ['dashboard_type' => 'admin', 'staff_profile' => 'none']
-        );
+        $role = Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
 
         $user = User::factory()->create();
         $user->assignRole($role);
@@ -44,19 +41,16 @@ class AppStorageConfigDestroyBlockedTest extends TestCase
         ]);
 
         $response = $this->actingAs($user)
-            ->delete(route('admin.app-storage.configs.destroy', $config));
+            ->delete(route('admin.storage.destroy', $config));
 
-        $response->assertRedirect(route('admin.app-storage.configs.index'));
+        $response->assertRedirect(route('admin.storage.index'));
         $response->assertSessionHas('error');
         $this->assertDatabaseHas('app_storage_configs', ['id' => $config->id]);
     }
 
     public function test_cannot_delete_storage_config_when_listed_in_fallback_storage_ids(): void
     {
-        $role = Role::firstOrCreate(
-            ['name' => 'admin', 'guard_name' => 'web'],
-            ['dashboard_type' => 'admin', 'staff_profile' => 'none']
-        );
+        $role = Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
 
         $user = User::factory()->create();
         $user->assignRole($role);
@@ -90,19 +84,16 @@ class AppStorageConfigDestroyBlockedTest extends TestCase
         ]);
 
         $response = $this->actingAs($user)
-            ->delete(route('admin.app-storage.configs.destroy', $fallback));
+            ->delete(route('admin.storage.destroy', $fallback));
 
-        $response->assertRedirect(route('admin.app-storage.configs.index'));
+        $response->assertRedirect(route('admin.storage.index'));
         $response->assertSessionHas('error');
         $this->assertDatabaseHas('app_storage_configs', ['id' => $fallback->id]);
     }
 
     public function test_can_delete_storage_config_when_not_referenced_by_mapping(): void
     {
-        $role = Role::firstOrCreate(
-            ['name' => 'admin', 'guard_name' => 'web'],
-            ['dashboard_type' => 'admin', 'staff_profile' => 'none']
-        );
+        $role = Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
 
         $user = User::factory()->create();
         $user->assignRole($role);
@@ -118,9 +109,9 @@ class AppStorageConfigDestroyBlockedTest extends TestCase
         ]);
 
         $response = $this->actingAs($user)
-            ->delete(route('admin.app-storage.configs.destroy', $config));
+            ->delete(route('admin.storage.destroy', $config));
 
-        $response->assertRedirect(route('admin.app-storage.configs.index'));
+        $response->assertRedirect(route('admin.storage.index'));
         $response->assertSessionHas('success');
         $this->assertDatabaseMissing('app_storage_configs', ['id' => $config->id]);
     }

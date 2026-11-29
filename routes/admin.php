@@ -5,8 +5,6 @@ use App\Http\Controllers\Admin\AppStorageController;
 use App\Http\Controllers\Admin\AppStorageAnalyticsController;
 use App\Http\Controllers\Admin\BackupController;
 use App\Http\Controllers\Admin\BackupScheduleController;
-use App\Http\Controllers\Admin\BackupStorageController;
-use App\Http\Controllers\Admin\BackupStorageAnalyticsController;
 use App\Http\Controllers\Admin\StorageDiskMappingController;
 use App\Http\Controllers\Admin\WhatsAppSettingsController;
 use App\Http\Controllers\Admin\WhatsAppMessageController;
@@ -202,6 +200,20 @@ Route::middleware(['auth', 'check.user.active'])->prefix('admin')->name('admin.'
             Route::get('/', [WhatsAppSettingsController::class, 'index'])->name('index');
             Route::post('/', [WhatsAppSettingsController::class, 'update'])->name('update');
             Route::post('/test-connection', [WhatsAppSettingsController::class, 'testConnection'])->name('test-connection');
+            Route::post('/test-reply', [WhatsAppSettingsController::class, 'testReply'])->name('test-reply');
+            Route::get('/groups', [WhatsAppSettingsController::class, 'groups'])->name('groups');
+        });
+
+    // Conversations handed to a human / where the bot is paused
+    Route::prefix('whatsapp-chats')
+        ->middleware(['role:admin'])
+        ->name('whatsapp-chats.')
+        ->group(function () {
+            Route::get('/', [\App\Http\Controllers\Admin\WhatsAppChatController::class, 'index'])->name('index');
+            Route::get('/inbox', [\App\Http\Controllers\Admin\WhatsAppChatController::class, 'inbox'])->name('inbox');
+            Route::post('/{chat}/messages', [\App\Http\Controllers\Admin\WhatsAppChatController::class, 'send'])->name('send');
+            Route::post('/{chat}/resume', [\App\Http\Controllers\Admin\WhatsAppChatController::class, 'resume'])->name('resume');
+            Route::post('/{chat}/pause', [\App\Http\Controllers\Admin\WhatsAppChatController::class, 'pause'])->name('pause');
         });
 
     // WhatsApp Messages Routes
@@ -272,7 +284,7 @@ Route::middleware(['auth', 'check.user.active'])->prefix('admin')->name('admin.'
             Route::resource('marketing-facts', \App\Http\Controllers\Admin\BotMarketingFactController::class)->except(['show']);
             Route::post('marketing-facts/{marketingFact}/toggle-active', [\App\Http\Controllers\Admin\BotMarketingFactController::class, 'toggleActive'])->name('marketing-facts.toggle-active');
 
-            Route::resource('documents', \App\Http\Controllers\Admin\BotKnowledgeDocumentController::class)->except(['edit', 'update']);
+            Route::resource('documents', \App\Http\Controllers\Admin\BotKnowledgeDocumentController::class)->except(['show', 'edit', 'update']);
             Route::post('documents/{document}/reprocess', [\App\Http\Controllers\Admin\BotKnowledgeDocumentController::class, 'reprocess'])->name('documents.reprocess');
 
             Route::get('sources/preview', [\App\Http\Controllers\Admin\BotKnowledgeSourceController::class, 'previewForm'])->name('sources.preview-form');

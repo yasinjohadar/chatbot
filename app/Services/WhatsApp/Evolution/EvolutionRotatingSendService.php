@@ -4,6 +4,7 @@ namespace App\Services\WhatsApp\Evolution;
 
 use App\Exceptions\WhatsAppApiException;
 use App\Models\EvolutionInstance;
+use App\Services\WhatsApp\AutoResponder\SentMessageRegistry;
 use App\Services\WhatsApp\WhatsAppSettingsService;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -40,6 +41,15 @@ class EvolutionRotatingSendService
      */
     public function sendWithRotation(callable $sendFn, ?string $forcedInstanceName = null, bool $applyDelay = true): array
     {
+        // Every API send is remembered so its `fromMe` webhook is not mistaken for staff typing on the phone.
+        $registry = app(SentMessageRegistry::class);
+        $sendFn = function (string $instanceName) use ($sendFn, $registry) {
+            $result = $sendFn($instanceName);
+            $registry->rememberFromResult($result);
+
+            return $result;
+        };
+
         if ($applyDelay) {
             $this->waitBeforeNextGlobalSend();
         }

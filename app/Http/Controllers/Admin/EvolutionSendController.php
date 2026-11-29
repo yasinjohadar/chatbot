@@ -10,7 +10,8 @@ use App\Services\WhatsApp\Evolution\EvolutionRotatingSendService;
 use App\Services\WhatsApp\Evolution\EvolutionService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\View\View;
+use Inertia\Inertia;
+use Inertia\Response;
 use Throwable;
 
 class EvolutionSendController extends Controller
@@ -20,9 +21,10 @@ class EvolutionSendController extends Controller
         private EvolutionRotatingSendService $rotatingSendService,
     ) {}
 
-    public function textForm(): View
+    public function textForm(): Response
     {
-        return view('admin.pages.evolution-api.send.text', [
+        return Inertia::render('Evolution/Send/Text', [
+            'to' => request()->query('to', ''),
             'instanceName' => $this->evolutionService->activeInstanceName(),
             'rotationActive' => $this->rotatingSendService->isRotationActive(),
             'rotationPoolCount' => EvolutionInstance::rotationPoolCount(),
@@ -52,9 +54,9 @@ class EvolutionSendController extends Controller
         }
     }
 
-    public function mediaForm(): View
+    public function mediaForm(): Response
     {
-        return view('admin.pages.evolution-api.send.media', [
+        return Inertia::render('Evolution/Send/Media', [
             'instanceName' => $this->evolutionService->activeInstanceName(),
             'rotationActive' => $this->rotatingSendService->isRotationActive(),
             'rotationPoolCount' => EvolutionInstance::rotationPoolCount(),
@@ -95,12 +97,12 @@ class EvolutionSendController extends Controller
         }
     }
 
-    public function advancedForm(string $type): View
+    public function advancedForm(string $type): Response
     {
         $allowed = ['buttons', 'list', 'poll', 'location', 'contact', 'sticker', 'status'];
         abort_unless(in_array($type, $allowed, true), 404);
 
-        return view('admin.pages.evolution-api.send.advanced', [
+        return Inertia::render('Evolution/Send/Advanced', [
             'type' => $type,
             'instanceName' => $this->evolutionService->activeInstanceName(),
             'rotationActive' => $this->rotatingSendService->isRotationActive(),
@@ -148,12 +150,21 @@ class EvolutionSendController extends Controller
         }
     }
 
-    public function messagesIndex(): View
+    public function messagesIndex(): Response
     {
         $messages = WhatsAppMessage::with('contact')
             ->latest()
-            ->paginate(30);
+            ->paginate(30)
+            ->withQueryString()
+            ->through(fn (WhatsAppMessage $msg) => [
+                'id' => $msg->id,
+                'direction' => $msg->direction,
+                'wa_id' => $msg->contact?->wa_id,
+                'type' => $msg->type,
+                'status' => $msg->status,
+                'created_at' => $msg->created_at?->format('Y-m-d H:i'),
+            ]);
 
-        return view('admin.pages.evolution-api.messages.index', compact('messages'));
+        return Inertia::render('Evolution/Messages', ['messages' => $messages]);
     }
 }

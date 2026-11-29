@@ -3,9 +3,12 @@
 use App\Models\User;
 use App\Services\Ai\AiPanelConfigService;
 use Illuminate\Support\Facades\File;
+use Inertia\Testing\AssertableInertia as Assert;
 use Spatie\Permission\Models\Role;
 
 beforeEach(function () {
+    $this->withoutVite();
+
     $path = config_path('ai-panel.php');
     if (File::exists($path)) {
         $this->panelBackup = File::get($path);
@@ -38,8 +41,12 @@ it('renders custom model create page', function () {
     $this->actingAs($user)
         ->get(route('admin.ai.models.create', ['mode' => 'custom']))
         ->assertOk()
-        ->assertSee('موديل مخصص')
-        ->assertSee('اسم الموديل');
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('Ai/Models/Form')
+            ->where('mode', 'custom')
+            ->has('supportedProviders')
+            ->has('capabilityLabels')
+            ->has('providerHasKey'));
 });
 
 it('stores a custom model via the admin form', function () {

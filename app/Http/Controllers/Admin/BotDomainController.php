@@ -5,19 +5,30 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\BotDomain;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
+use Inertia\Inertia;
+use Inertia\Response;
 
 class BotDomainController extends Controller
 {
-    public function index()
+    public function index(): Response
     {
-        $domains = BotDomain::withCount('topics')->ordered()->paginate(20);
+        $domains = BotDomain::withCount('topics')->ordered()->paginate(20)->withQueryString()
+            ->through(fn (BotDomain $domain) => [
+                'id' => $domain->id,
+                'name' => $domain->name,
+                'description_excerpt' => Str::limit((string) $domain->description, 60),
+                'topics_count' => $domain->topics_count,
+                'sort_order' => $domain->sort_order,
+                'is_active' => (bool) $domain->is_active,
+            ]);
 
-        return view('admin.pages.bot-knowledge.domains.index', compact('domains'));
+        return Inertia::render('BotKnowledge/Domains/Index', compact('domains'));
     }
 
-    public function create()
+    public function create(): Response
     {
-        return view('admin.pages.bot-knowledge.domains.create');
+        return Inertia::render('BotKnowledge/Domains/Form');
     }
 
     public function store(Request $request)
@@ -30,9 +41,17 @@ class BotDomainController extends Controller
             ->with('success', 'تم إنشاء النطاق بنجاح.');
     }
 
-    public function edit(BotDomain $domain)
+    public function edit(BotDomain $domain): Response
     {
-        return view('admin.pages.bot-knowledge.domains.edit', compact('domain'));
+        return Inertia::render('BotKnowledge/Domains/Form', [
+            'domain' => [
+                'id' => $domain->id,
+                'name' => $domain->name,
+                'description' => $domain->description,
+                'sort_order' => $domain->sort_order,
+                'is_active' => (bool) $domain->is_active,
+            ],
+        ]);
     }
 
     public function update(Request $request, BotDomain $domain)

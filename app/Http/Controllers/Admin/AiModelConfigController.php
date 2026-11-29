@@ -9,6 +9,8 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
+use Inertia\Inertia;
+use Inertia\Response;
 
 class AiModelConfigController extends Controller
 {
@@ -16,7 +18,7 @@ class AiModelConfigController extends Controller
         protected AiPanelConfigService $panelConfig
     ) {}
 
-    public function index()
+    public function index(): Response
     {
         $this->panelConfig->ensurePanelFile();
 
@@ -32,15 +34,23 @@ class AiModelConfigController extends Controller
             'providers' => $collection->pluck('provider')->unique()->count(),
         ];
 
-        return view('admin.ai.models.index', compact(
-            'registry',
-            'providerLabels',
-            'capabilityLabels',
-            'stats'
-        ));
+        return Inertia::render('Ai/Models/Index', [
+            'registry' => $collection->map(fn ($m) => [
+                'id' => (string) $m['id'],
+                'name' => (string) ($m['name'] ?? ''),
+                'provider' => (string) ($m['provider'] ?? ''),
+                'model_key' => (string) ($m['model_key'] ?? ''),
+                'capabilities' => array_values($m['capabilities'] ?? []),
+                'is_default' => array_values($m['is_default'] ?? []),
+                'is_active' => (bool) ($m['is_active'] ?? true),
+            ])->values(),
+            'providerLabels' => (object) $providerLabels,
+            'capabilityLabels' => (object) $capabilityLabels,
+            'stats' => $stats,
+        ]);
     }
 
-    public function create(Request $request)
+    public function create(Request $request): Response
     {
         $this->panelConfig->ensurePanelFile();
 
@@ -49,7 +59,7 @@ class AiModelConfigController extends Controller
             $mode = 'catalog';
         }
 
-        return view('admin.ai.models.create', array_merge($this->formData(), [
+        return Inertia::render('Ai/Models/Form', array_merge($this->formData(), [
             'mode' => $mode,
         ]));
     }
@@ -83,8 +93,17 @@ class AiModelConfigController extends Controller
                 ->with('error', 'الموديل غير موجود.');
         }
 
-        return view('admin.ai.models.edit', array_merge($this->formData(), [
-            'entry' => $entry,
+        return Inertia::render('Ai/Models/Form', array_merge($this->formData(), [
+            'mode' => 'edit',
+            'entry' => [
+                'id' => (string) $entry['id'],
+                'name' => (string) ($entry['name'] ?? ''),
+                'provider' => (string) ($entry['provider'] ?? 'openai'),
+                'model_key' => (string) ($entry['model_key'] ?? ''),
+                'capabilities' => array_values($entry['capabilities'] ?? []),
+                'is_default' => array_values($entry['is_default'] ?? []),
+                'is_active' => (bool) ($entry['is_active'] ?? true),
+            ],
         ]));
     }
 
@@ -222,21 +241,23 @@ class AiModelConfigController extends Controller
 
         $panel = $this->panelConfig->readPanelForAdmin();
         $defaults = require config_path('ai.defaults.php');
-        $providerConfigs = [];
 
+        // Only the "key saved" flag per provider: never send stored keys to the browser.
+        $providerHasKey = [];
         foreach (config('ai.supported_providers', []) as $slug) {
-            $providerConfigs[$slug] = array_merge(
+            $cfg = array_merge(
                 $defaults['providers'][$slug] ?? ['driver' => $slug],
                 $panel['providers'][$slug] ?? []
             );
+            $providerHasKey[$slug] = ! empty($cfg['has_key']);
         }
 
         return [
-            'supportedProviders' => config('ai.supported_providers', []),
-            'providerLabels' => config('ai.provider_labels', []),
-            'capabilityLabels' => config('ai.capability_labels', []),
-            'catalog' => config('ai-catalog', []),
-            'providerConfigs' => $providerConfigs,
+            'supportedProviders' => array_values(config('ai.supported_providers', [])),
+            'providerLabels' => (object) config('ai.provider_labels', []),
+            'capabilityLabels' => (object) config('ai.capability_labels', []),
+            'catalog' => (object) config('ai-catalog', []),
+            'providerHasKey' => (object) $providerHasKey,
         ];
     }
 

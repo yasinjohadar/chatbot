@@ -6,7 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Services\Storage\StorageMigrationService;
 use App\Services\Storage\CloudFirstStorageRouter;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
+use Inertia\Inertia;
 
 class StorageMigrationController extends Controller
 {
@@ -26,16 +26,35 @@ class StorageMigrationController extends Controller
         $analysis = $this->migrationService->analyzeLocalFiles();
         $batches = $this->migrationService->getBatches(10);
 
-        $migrationUrls = [
-            'migrate' => route('admin.storage-migration.migrate'),
-            'migrateAll' => route('admin.storage-migration.migrate-all'),
-            'analyze' => route('admin.storage-migration.analyze'),
-            'verifyBase' => url('/admin/storage-migration/verify'),
-            'cleanupBase' => url('/admin/storage-migration/cleanup'),
-            'batchBase' => url('/admin/storage-migration/batch'),
-        ];
+        return Inertia::render('Storage/Migration/Index', [
+            'analysis' => $this->presentAnalysis($analysis),
+            'batches' => collect($batches['items'] ?? [])->map(fn ($batch) => [
+                'id' => $batch->id,
+                'name' => $batch->name,
+                'disk_name' => $batch->disk_name,
+                'status' => $batch->status,
+                'progress_percentage' => $batch->progress_percentage,
+                'successful_files' => $batch->successful_files,
+                'failed_files' => $batch->failed_files,
+                'total_files' => $batch->total_files,
+                'started_at' => $batch->started_at?->diffForHumans(),
+            ])->values(),
+            'fallbackDisk' => config('storage.fallback_disk', 'public'),
+        ]);
+    }
 
-        return view('admin.pages.storage-migration.index', compact('analysis', 'batches', 'migrationUrls'));
+    /** Analysis without the per-file listing (can be huge). */
+    private function presentAnalysis(array $analysis): array
+    {
+        return [
+            'disks' => collect($analysis['disks'] ?? [])->map(fn (array $disk) => [
+                'path_prefix' => $disk['path_prefix'] ?? implode(', ', $disk['prefixes'] ?? []),
+                'total_files' => $disk['total_files'] ?? 0,
+                'total_size_formatted' => $disk['total_size_formatted'] ?? '',
+            ])->all(),
+            'total_files' => $analysis['total_files'] ?? 0,
+            'total_size_formatted' => $analysis['total_size_formatted'] ?? '0 B',
+        ];
     }
 
     public function analyze(?string $disk = null)

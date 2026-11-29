@@ -27,7 +27,6 @@ class ServerTestController extends Controller
             'database' => $this->checkDatabase(),
             'env' => $this->checkEnv(),
             'storage' => $this->checkStorage(),
-            'frontend' => $this->checkFrontend(),
             'extensions' => $this->checkExtensions(),
         ];
 
@@ -118,22 +117,6 @@ class ServerTestController extends Controller
         ];
     }
 
-    private function checkFrontend(): array
-    {
-        $css = public_path('frontend/assets/css/style.css');
-        $js = public_path('frontend/assets/js/main.js');
-        $logo = public_path('frontend/assets/images/logo.png');
-        $cssExists = File::exists($css);
-        $jsExists = File::exists($js);
-        $logoExists = File::exists($logo);
-        return [
-            'ok' => $cssExists && $jsExists,
-            'css_exists' => $cssExists,
-            'js_exists' => $jsExists,
-            'logo_exists' => $logoExists,
-            'public_path' => public_path(),
-        ];
-    }
 
     private function checkExtensions(): array
     {

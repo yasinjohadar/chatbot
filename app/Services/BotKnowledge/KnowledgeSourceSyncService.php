@@ -168,7 +168,8 @@ class KnowledgeSourceSyncService
     /**
      * @return array{url: string, title: ?string, text: string, links: string[]}
      */
-    protected function fetchPage(string $url): array
+    /** Also used by the WhatsApp assistant's fetch_page tool. */
+    public function fetchPage(string $url): array
     {
         $response = Http::timeout(30)
             ->withHeaders([
@@ -240,6 +241,7 @@ class KnowledgeSourceSyncService
                     'chunk_index' => $index,
                     'content' => $chunkText,
                     'embedding' => $embedding,
+                    'embedding_model' => $embedding !== null ? \App\Ai\Support\AiConfiguration::embeddingsModel() : null,
                     'token_estimate' => (int) ceil(mb_strlen($chunkText) / 4),
                 ]);
             }

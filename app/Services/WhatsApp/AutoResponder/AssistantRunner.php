@@ -1,0 +1,126 @@
+<?php
+
+namespace App\Services\WhatsApp\AutoResponder;
+
+use App\Ai\Agents\WhatsAppAssistant;
+use App\Ai\Support\AiConfiguration;
+use App\Ai\Tools\FetchPage;
+use App\Ai\Tools\GetMarketingFacts;
+use App\Ai\Tools\RequestHumanHandoff;
+use App\Ai\Tools\SearchKnowledgeBase;
+use App\Ai\Tools\SearchWeb;
+use App\Ai\Tools\ToolActivity;
+use App\Models\BotKnowledgeSource;
+use App\Models\WhatsAppChat;
+use App\Services\BotKnowledge\KnowledgeRetriever;
+use App\Services\BotKnowledge\KnowledgeSourceSyncService;
+use App\Services\WhatsApp\AutoReply\WhatsAppAutoReplyPromptBuilder;
+use Illuminate\Support\Facades\Log;
+use Laravel\Ai\Enums\Lab;
+use Laravel\Ai\Messages\Message;
+use Laravel\Ai\Providers\Tools\WebSearch;
+use Throwable;
+
+/**
+ * Runs one assistant reply: picks the mode's tools (knowledge base, marketing facts, handoff, web search
+ * with the provider's built-in tool or the Tavily/Brave fallback), the model, and the conversation history.
+ */
+class AssistantRunner
+{
+    public const MODE_CUSTOMER = 'customer';
+
+    public const MODE_TECHNICAL = 'technical';
+
+    /** Providers whose APIs offer a built-in, domain-restrictable web search (laravel/ai WebSearch). */
+    private const NATIVE_WEB_SEARCH = ['openai', 'anthropic', 'gemini'];
+
+    public function __construct(
+        private WhatsAppAutoReplyPromptBuilder $prompts,
+        private KnowledgeRetriever $retriever,
+        private KnowledgeSourceSyncService $fetcher,
+    ) {}
+
+    /**
+     * @param  Message[]  $history
+     * @param  array  $attachments  laravel/ai files (e.g. images the user sent)
+     */
+    public function reply(string $mode, string $question, array $history, array $settings, ?WhatsAppChat $chat = null, array $attachments = []): AssistantReply
+    {
+        $activity = new ToolActivity;
+        [$provider, $model] = $this->providerAndModel($settings);
+        [$webTools, $webMode] = $this->webTools($mode, $settings, $provider, $activity);
+
+        $tools = [
+            new SearchKnowledgeBase($this->retriever, $mode === self::MODE_TECHNICAL ? BotKnowledgeSource::AUDIENCE_TECHNICAL : BotKnowledgeSource::AUDIENCE_CUSTOMER, $activity),
+            ...$webTools,
+        ];
+        if ($mode === self::MODE_CUSTOMER) {
+            $tools[] = new GetMarketingFacts($activity);
+            $tools[] = new RequestHumanHandoff($chat, (int) ($settings['auto_reply_handoff_max_hours'] ?? 24), $activity);
+        }
+
+        $instructions = $this->prompts->buildAgentInstructions($mode, $settings, $question, $webTools !== []);
+        $agent = new WhatsAppAssistant($instructions, $tools, $history);
+
+        try {
+            $response = $agent->prompt($question, $attachments, provider: $provider, model: $model, timeout: min(60, AiConfiguration::timeout()));
+            $text = trim((string) $response->text);
+        } catch (Throwable $e) {
+            Log::channel('whatsapp')->error('AutoResponder: assistant failed', ['mode' => $mode, 'error' => $e->getMessage()]);
+
+            return new AssistantReply(null, $activity, $webMode, $e->getMessage());
+        }
+
+        return new AssistantReply($text !== '' ? $text : null, $activity, $webMode);
+    }
+
+    /** @return array{0: Lab|string, 1: string} */
+    private function providerAndModel(array $settings): array
+    {
+        $id = (string) ($settings['auto_reply_ai_model_id'] ?? '');
+        if ($id !== '') {
+            foreach (config('ai.registry', []) as $entry) {
+                if (($entry['id'] ?? null) === $id && ($entry['is_active'] ?? true)) {
+                    return [Lab::tryFrom($entry['provider']) ?? $entry['provider'], (string) $entry['model_key']];
+                }
+            }
+        }
+
+        return [AiConfiguration::textProvider(), AiConfiguration::textModel('chat')];
+    }
+
+    /**
+     * @return array{0: array, 1: string} tools + description of the web mode (none | native | tavily | brave)
+     */
+    private function webTools(string $mode, array $settings, Lab|string $provider, ToolActivity $activity): array
+    {
+        if (! ($settings['auto_reply_web_search_enabled'] ?? false)) {
+            return [[], 'none'];
+        }
+
+        $domains = $mode === self::MODE_TECHNICAL
+            ? ($settings['auto_reply_tech_web_domains'] ?? [])
+            : ($settings['auto_reply_customer_web_domains'] ?? []);
+
+        // Customers may only be answered from our official sites: no list, no web.
+        if ($mode === self::MODE_CUSTOMER && $domains === []) {
+            return [[], 'none'];
+        }
+
+        $providerName = $provider instanceof Lab ? $provider->value : (string) $provider;
+        if (in_array($providerName, self::NATIVE_WEB_SEARCH, true)) {
+            return [[new WebSearch(maxSearches: 3, allowedDomains: $domains)], 'native'];
+        }
+
+        $fallback = $settings['auto_reply_search_provider'] ?? 'none';
+        $key = (string) ($settings['auto_reply_search_api_key'] ?? '');
+        if ($fallback !== 'none' && $key !== '') {
+            return [[
+                new SearchWeb($fallback, $key, $domains, $activity),
+                new FetchPage($this->fetcher, $domains, $activity),
+            ], $fallback];
+        }
+
+        return [[], 'none'];
+    }
+}

@@ -7,6 +7,8 @@ use App\Services\BackupSettingsService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Inertia\Inertia;
+use Inertia\Response;
 
 class BackupSettingsController extends Controller
 {
@@ -17,12 +19,12 @@ class BackupSettingsController extends Controller
         $this->middleware('permission:backup-settings-edit')->only(['update', 'testWebhook']);
     }
 
-    public function index()
+    public function index(): Response
     {
         $this->backupSettings->initializeDefaults();
         $settings = $this->backupSettings->getSettings();
 
-        return view('admin.settings.backup.index', compact('settings'));
+        return Inertia::render('Settings/Backup/Index', compact('settings'));
     }
 
     public function update(Request $request)

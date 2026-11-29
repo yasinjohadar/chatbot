@@ -11,6 +11,7 @@ use App\Models\StorageSyncDeadLetter;
 use App\Services\Media\MediaManager;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Inertia\Inertia;
 
 class MediaController extends Controller
 {
@@ -52,30 +53,81 @@ class MediaController extends Controller
 
         $filteredCount = (clone $query)->count();
 
-        $media = $query->orderBy('created_at', 'desc')->paginate(20)->withQueryString();
+        $media = $query->orderBy('created_at', 'desc')->paginate(20)->withQueryString()
+            ->through(fn (Media $file) => [
+                'id' => $file->id,
+                'path' => $file->path,
+                'provider' => $file->provider,
+                'mime_type' => $file->mime_type,
+                'extension' => $file->extension,
+                'size_formatted' => $file->sizeFormatted(),
+                'visibility' => $file->visibility,
+                'is_synced' => (bool) $file->is_synced,
+                'reference_count' => $file->reference_count,
+                'created_at' => $file->created_at?->diffForHumans(),
+                'created_at_full' => $file->created_at?->locale('ar')->translatedFormat('j F Y، H:i'),
+            ]);
 
         $stats = [
             'total' => Media::whereNull('deleted_at')->count(),
             'synced' => Media::whereNull('deleted_at')->where('is_synced', true)->count(),
             'pending' => Media::whereNull('deleted_at')->where('is_synced', false)->count(),
             'orphaned' => Media::whereNull('deleted_at')->where('reference_count', 0)->count(),
-            'total_size' => Media::whereNull('deleted_at')->sum('size'),
+            'total_size' => self::formatBytes((int) Media::whereNull('deleted_at')->sum('size')),
             'filtered' => $filteredCount,
         ];
 
-        return view('admin.pages.media.index', compact('media', 'stats'));
+        return Inertia::render('Media/Index', [
+            'media' => $media,
+            'stats' => $stats,
+            'filters' => [
+                'search' => (string) $request->input('search', ''),
+                'provider' => (string) $request->input('provider', ''),
+                'sync_status' => (string) $request->input('sync_status', ''),
+                'visibility' => (string) $request->input('visibility', ''),
+            ],
+        ]);
     }
 
     // ==================== Media Detail ====================
     public function show(Media $medium)
     {
-        $medium->load(['uploader', 'variants', 'usages.model', 'conversions']);
+        $medium->load(['uploader', 'variants']);
 
-        $usages = $medium->usages()->with('model')->get();
-        $variants = $medium->variants;
-        $conversions = $medium->conversions()->orderBy('created_at', 'desc')->get();
-
-        return view('admin.pages.media.show', compact('medium', 'usages', 'variants', 'conversions'));
+        return Inertia::render('Media/Show', [
+            'medium' => [
+                'id' => $medium->id,
+                'uuid' => $medium->uuid,
+                'path' => $medium->path,
+                'provider' => $medium->provider,
+                'mime_type' => $medium->mime_type,
+                'extension' => $medium->extension,
+                'size_formatted' => $medium->sizeFormatted(),
+                'visibility' => $medium->visibility,
+                'checksum' => $medium->checksum,
+                'reference_count' => $medium->reference_count,
+                'is_synced' => (bool) $medium->is_synced,
+                'sync_status' => $medium->sync_status,
+                'uploader' => $medium->uploader?->name,
+                'created_at' => $medium->created_at?->diffForHumans(),
+            ],
+            'variants' => $medium->variants->map(fn (MediaVariant $variant) => [
+                'id' => $variant->id,
+                'name' => $variant->name,
+                'path' => $variant->path,
+                'size_formatted' => $variant->sizeFormatted(),
+                'is_generated' => (bool) $variant->is_generated,
+            ])->values(),
+            'usages' => $medium->usages()->get()->map(fn (MediaUsage $usage) => [
+                'id' => $usage->id,
+                'collection' => $usage->collection,
+                'field' => $usage->field,
+                'model' => class_basename((string) $usage->model_type).' #'.$usage->model_id,
+                'created_at' => $usage->created_at?->diffForHumans(),
+            ])->values(),
+            'conversions' => $medium->conversions()->orderBy('created_at', 'desc')->get()
+                ->map(fn (MediaConversion $conv) => $this->presentConversion($conv))->values(),
+        ]);
     }
 
     // ==================== Delete Media ====================
@@ -115,7 +167,16 @@ class MediaController extends Controller
             $query->where('target_disk', $request->target_disk);
         }
 
-        $deadLetters = $query->orderBy('created_at', 'desc')->paginate(20);
+        $deadLetters = $query->orderBy('created_at', 'desc')->paginate(20)->withQueryString()
+            ->through(fn (StorageSyncDeadLetter $dl) => [
+                'id' => $dl->id,
+                'file_path' => $dl->file_path,
+                'target_disk' => $dl->target_disk,
+                'error' => $dl->error,
+                'attempts' => $dl->attempts,
+                'resolved' => (bool) $dl->resolved,
+                'created_at' => $dl->created_at?->diffForHumans(),
+            ]);
 
         $stats = [
             'total' => StorageSyncDeadLetter::count(),
@@ -123,7 +184,7 @@ class MediaController extends Controller
             'resolved' => StorageSyncDeadLetter::where('resolved', true)->count(),
         ];
 
-        return view('admin.pages.media.dead-letters', compact('deadLetters', 'stats'));
+        return Inertia::render('Media/DeadLetters', compact('deadLetters', 'stats'));
     }
 
     public function retryDeadLetter(StorageSyncDeadLetter $deadLetter)
@@ -161,7 +222,8 @@ class MediaController extends Controller
             $query->where('type', $request->type);
         }
 
-        $conversions = $query->orderBy('created_at', 'desc')->paginate(20);
+        $conversions = $query->orderBy('created_at', 'desc')->paginate(20)->withQueryString()
+            ->through(fn (MediaConversion $conv) => $this->presentConversion($conv));
 
         $stats = [
             'total' => MediaConversion::count(),
@@ -171,7 +233,7 @@ class MediaController extends Controller
             'failed' => MediaConversion::where('status', 'failed')->count(),
         ];
 
-        return view('admin.pages.media.conversions', compact('conversions', 'stats'));
+        return Inertia::render('Media/Conversions', compact('conversions', 'stats'));
     }
 
     public function retryConversion(MediaConversion $conversion)
@@ -210,11 +272,20 @@ class MediaController extends Controller
             $query->where('provider', $request->provider);
         }
 
-        $orphans = $query->orderBy('created_at', 'desc')->paginate(20);
+        $orphans = $query->orderBy('created_at', 'desc')->paginate(20)->withQueryString()
+            ->through(fn (Media $file) => [
+                'id' => $file->id,
+                'path' => $file->path,
+                'provider' => $file->provider,
+                'extension' => $file->extension,
+                'size_formatted' => $file->sizeFormatted(),
+                'uploader' => $file->uploader?->name,
+                'created_at' => $file->created_at?->diffForHumans(),
+            ]);
 
         $stats = [
             'total' => Media::orphaned()->whereNull('deleted_at')->count(),
-            'total_size' => Media::orphaned()->whereNull('deleted_at')->sum('size'),
+            'total_size' => self::formatBytes((int) Media::orphaned()->whereNull('deleted_at')->sum('size')),
             'by_provider' => Media::orphaned()->whereNull('deleted_at')
                 ->select('provider', DB::raw('count(*) as count'))
                 ->groupBy('provider')
@@ -223,7 +294,7 @@ class MediaController extends Controller
                 ->toArray(),
         ];
 
-        return view('admin.pages.media.orphans', compact('orphans', 'stats'));
+        return Inertia::render('Media/Orphans', compact('orphans', 'stats'));
     }
 
     public function deleteOrphans(Request $request)
@@ -239,5 +310,35 @@ class MediaController extends Controller
         $query->each(fn($media) => app(MediaManager::class)->forceDelete($media));
 
         return redirect()->back()->with('success', "تم حذف {$count} ملف يتيم");
+    }
+
+    private function presentConversion(MediaConversion $conv): array
+    {
+        return [
+            'id' => $conv->id,
+            'media_id' => $conv->media_id,
+            'type' => $conv->type,
+            'status' => $conv->status,
+            'attempts' => $conv->attempts,
+            'error' => $conv->error,
+            'created_at' => $conv->created_at?->diffForHumans(),
+            'can_retry' => $conv->canRetry(),
+        ];
+    }
+
+    /** Same output as the old Blade formatBytesHelper(). */
+    private static function formatBytes(int $bytes): string
+    {
+        if ($bytes === 0) {
+            return '0 B';
+        }
+        $units = ['B', 'KB', 'MB', 'GB', 'TB'];
+        $i = 0;
+        while ($bytes >= 1024 && $i < count($units) - 1) {
+            $bytes /= 1024;
+            $i++;
+        }
+
+        return round($bytes, 1).' '.$units[$i];
     }
 }

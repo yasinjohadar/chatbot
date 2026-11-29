@@ -5,10 +5,13 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Route;
+use Inertia\Inertia;
+use Inertia\Response;
 
 class DashboardController extends Controller
 {
-    public function index()
+    public function index(): Response
     {
         $onlineThreshold = now()->subMinutes(5)->timestamp;
 
@@ -21,7 +24,7 @@ class DashboardController extends Controller
         $user = auth()->user();
         $roleLabel = $user->roles->first()?->name ?? 'مدير';
 
-        return view('admin.dashboard', [
+        return Inertia::render('Dashboard', [
             'roleLabel' => $roleLabel,
             'stats' => [
                 'users_total' => User::count(),
@@ -40,14 +43,11 @@ class DashboardController extends Controller
                 continue;
             }
 
-            if (! empty($item['route']) && ! \Route::has($item['route'])) {
+            if (empty($item['route']) || ! Route::has($item['route'])) {
                 continue;
             }
 
-            $shortcuts[] = array_merge($item, [
-                'url' => route($item['route']),
-                'badge' => null,
-            ]);
+            $shortcuts[] = $item;
         }
 
         return $shortcuts;

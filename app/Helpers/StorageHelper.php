@@ -30,7 +30,7 @@ if (!function_exists('course_image_url')) {
     function course_image_url($imagePath)
     {
         if (empty($imagePath)) {
-            return asset('frontend/assets/img/default-course.jpg');
+            return asset('assets/images/media/loader.svg');
         }
 
         // Clean the path

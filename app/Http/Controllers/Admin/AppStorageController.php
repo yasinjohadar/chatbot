@@ -4,14 +4,20 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\AppStorageConfig;
+use App\Models\StorageDiskMapping;
 use App\Services\Storage\AppStorageFactory;
 use App\Services\Storage\StorageConfigNormalizer;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
+use Inertia\Inertia;
+use Inertia\Response;
 
 class AppStorageController extends Controller
 {
+    /** Credential fields rendered as password inputs (never sent back to the browser). */
+    private const SECRET_FIELDS = ['secret_access_key', 'client_secret', 'api_key', 'password', 'account_key'];
+
     /**
      * قائمة أماكن التخزين
      */
@@ -28,7 +34,17 @@ class AppStorageController extends Controller
             'drivers' => AppStorageConfig::query()->distinct()->count('driver'),
         ];
 
-        return view('admin.pages.app-storage.index', compact('configs', 'stats'));
+        return Inertia::render('Storage/Configs/Index', [
+            'configs' => $configs->map(fn (AppStorageConfig $config) => [
+                'id' => $config->id,
+                'name' => $config->name,
+                'driver' => $config->driver,
+                'driver_label' => AppStorageConfig::DRIVERS[$config->driver] ?? $config->driver,
+                'is_active' => (bool) $config->is_active,
+                'priority' => $config->priority,
+            ])->values(),
+            'stats' => $stats,
+        ]);
     }
 
     /**
@@ -36,16 +52,9 @@ class AppStorageController extends Controller
      */
     public function create()
     {
-        try {
-            $drivers = AppStorageConfig::DRIVERS;
-            return view('admin.pages.app-storage.create', compact('drivers'));
-        } catch (\Exception $e) {
-            Log::error('Error in AppStorageController::create: ' . $e->getMessage(), [
-                'trace' => $e->getTraceAsString()
-            ]);
-            return redirect()->route('admin.storage.index')
-                ->with('error', 'حدث خطأ أثناء تحميل الصفحة: ' . $e->getMessage());
-        }
+        return Inertia::render('Storage/Configs/Form', [
+            'drivers' => $this->driverOptions(),
+        ]);
     }
 
     /**
@@ -109,10 +118,10 @@ class AppStorageController extends Controller
                 'config' => $configData,
                 'priority' => $validated['priority'] ?? 0,
                 'created_by' => Auth::id(),
-                'is_active' => $request->has('is_active'),
-                'redundancy' => $request->has('redundancy'),
+                'is_active' => $request->boolean('is_active'),
+                'redundancy' => $request->boolean('redundancy'),
                 'cdn_url' => $request->input('cdn_url'),
-                'file_types' => $request->input('file_types'),
+                'file_types' => $request->input('file_types') ?: null,
             ];
 
             if ($request->has('pricing_config')) {
@@ -154,9 +163,28 @@ class AppStorageController extends Controller
      */
     public function edit(AppStorageConfig $config)
     {
-        $drivers = AppStorageConfig::DRIVERS;
-        $config->load('creator');
-        return view('admin.pages.app-storage.edit', compact('config', 'drivers'));
+        return Inertia::render('Storage/Configs/Form', [
+            'drivers' => $this->driverOptions(),
+            'config' => [
+                'id' => $config->id,
+                'name' => $config->name,
+                'driver' => $config->driver,
+                'priority' => $config->priority,
+                'cdn_url' => $config->cdn_url,
+                'file_types' => array_values($config->file_types ?? []),
+                'is_active' => (bool) $config->is_active,
+                'redundancy' => (bool) $config->redundancy,
+                'pricing_config' => [
+                    'storage_cost_per_gb' => $config->pricing_config['storage_cost_per_gb'] ?? '',
+                    'upload_cost_per_gb' => $config->pricing_config['upload_cost_per_gb'] ?? '',
+                    'download_cost_per_gb' => $config->pricing_config['download_cost_per_gb'] ?? '',
+                ],
+                'monthly_budget' => $config->monthly_budget,
+                'cost_alert_threshold' => $config->cost_alert_threshold,
+                // Stored credentials minus secrets (secret inputs stay empty = keep current value).
+                'values' => array_diff_key($config->getDecryptedConfig(), array_flip(self::SECRET_FIELDS)),
+            ],
+        ]);
     }
 
     /**
@@ -218,10 +246,10 @@ class AppStorageController extends Controller
                 'driver' => $driver,
                 'config' => $configData,
                 'priority' => $validated['priority'] ?? 0,
-                'is_active' => $request->has('is_active'),
-                'redundancy' => $request->has('redundancy'),
+                'is_active' => $request->boolean('is_active'),
+                'redundancy' => $request->boolean('redundancy'),
                 'cdn_url' => $request->input('cdn_url'),
-                'file_types' => $request->input('file_types'),
+                'file_types' => $request->input('file_types') ?: null,
             ];
 
             if ($request->has('pricing_config')) {
@@ -257,6 +285,15 @@ class AppStorageController extends Controller
      */
     public function destroy(AppStorageConfig $config)
     {
+        $usedByMapping = StorageDiskMapping::query()->get(['id', 'primary_storage_id', 'fallback_storage_ids'])
+            ->contains(fn (StorageDiskMapping $mapping) => (int) $mapping->primary_storage_id === $config->id
+                || in_array($config->id, array_map('intval', (array) ($mapping->fallback_storage_ids ?? [])), true));
+
+        if ($usedByMapping) {
+            return redirect()->route('admin.storage.index')
+                ->with('error', 'لا يمكن حذف مكان التخزين لأنه مستخدم في ربط الأقراص (Disk Mappings). عدّل الربط أولاً.');
+        }
+
         try {
             $config->delete();
 
@@ -281,10 +318,19 @@ class AppStorageController extends Controller
             ]);
 
             $driver = $request->input('driver');
-            $configData = StorageConfigNormalizer::normalize(
-                $request->input('config', []),
-                $driver
-            );
+            $input = $request->input('config', []);
+
+            // صفحة التعديل: حقول كلمات المرور تُترك فارغة، فنستخدم القيم المحفوظة
+            if ($request->filled('config_id') && ($stored = AppStorageConfig::find($request->input('config_id')))) {
+                $old = $stored->getDecryptedConfig();
+                foreach (self::SECRET_FIELDS as $field) {
+                    if (blank($input[$field] ?? null) && filled($old[$field] ?? null)) {
+                        $input[$field] = $old[$field];
+                    }
+                }
+            }
+
+            $configData = StorageConfigNormalizer::normalize($input, $driver);
 
             // تنظيف وtrim للـ credentials (خاصة لـ Bunny Storage)
             if ($driver === 'bunny') {
@@ -466,6 +512,15 @@ class AppStorageController extends Controller
                 'message' => 'خطأ في الاختبار: ' . $e->getMessage(),
             ], 500);
         }
+    }
+
+    /** @return array<int, array{value: string, label: string}> */
+    private function driverOptions(): array
+    {
+        return collect(AppStorageConfig::DRIVERS)
+            ->map(fn ($label, $value) => ['value' => $value, 'label' => $label])
+            ->values()
+            ->all();
     }
 
     /**

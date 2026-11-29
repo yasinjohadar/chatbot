@@ -4,13 +4,14 @@ use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\ServerTestController;
 
-// الصفحة الرئيسية
+// لا توجد واجهة أمامية: الصفحة الرئيسية تحوّل إلى لوحة التحكم (أو صفحة الدخول لغير المسجلين)
 Route::get('/', function () {
-    return view('frontend.pages.index');
+    return redirect()->route('admin.dashboard');
 })->name('home');
 
+// The old Breeze dashboard view has no layout anymore; send users to the admin panel.
 Route::get('/dashboard', function () {
-    return view('dashboard');
+    return redirect()->route('admin.dashboard');
 })->middleware(['auth', 'verified'])->name('dashboard');
 
 Route::middleware(['auth', 'check.user.active'])->group(function () {
@@ -21,7 +22,6 @@ Route::middleware(['auth', 'check.user.active'])->group(function () {
 
 require __DIR__.'/auth.php';
 require __DIR__.'/admin.php';
-require __DIR__.'/frontend.php';
 
-// اختبار السيرفر — الإصدارات، قاعدة البيانات، ENV، الفرونتند (استخدم ?key=قيمة SERVER_TEST_KEY من .env)
+// اختبار السيرفر — الإصدارات، قاعدة البيانات، ENV (استخدم ?key=قيمة SERVER_TEST_KEY من .env)
 Route::get('/server-test', [ServerTestController::class, 'index'])->name('server.test');

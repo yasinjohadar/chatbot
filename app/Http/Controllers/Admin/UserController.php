@@ -2,153 +2,230 @@
 
 namespace App\Http\Controllers\Admin;
 
-use HashContext;
+use App\Http\Controllers\Controller;
 use App\Models\User;
+use Carbon\Carbon;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Spatie\Permission\Models\Role;
-use App\Http\Controllers\Controller;
-use App\Http\Controllers\Concerns\RespondsWithAjaxTable;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
+use Inertia\Inertia;
+use Inertia\Response;
+use Spatie\Permission\Models\Role;
 
 class UserController extends Controller
 {
-    use RespondsWithAjaxTable;
-    // public function __construct()
-    // {
-    //     // يمكنه فقط رؤية قائمة المستخدمين (index)
-    //     $this->middleware(['permission:user-list'])->only('index');
-
-    //     // يمكنه فقط إنشاء مستخدم جديد (create + store)
-    //     $this->middleware(['permission:user-create'])->only(['create', 'store']);
-
-    //     // يمكنه فقط تعديل المستخدم (edit + update)
-    //     $this->middleware(['permission:user-edit'])->only(['edit', 'update']);
-
-    //     // يمكنه فقط حذف المستخدم (destroy)
-    //     $this->middleware(['permission:user-delete'])->only('destroy');
-
-    //     // يمكنه فقط رؤية ملف المستخدم (show)
-    //     $this->middleware(['permission:user-show'])->only('show');
-    // }
+    private const ONLINE_MINUTES = 5;
 
     public function __construct()
-{
-    // تأكد أن المستخدم مصادق أولًا ثم تحقق من الصلاحيات
-    $this->middleware('auth');
-
-    $this->middleware('permission:user-list')->only('index');
-    $this->middleware('permission:user-create')->only(['create', 'store']);
-    $this->middleware('permission:user-edit')->only(['edit', 'update']);
-    $this->middleware('permission:user-delete')->only('destroy');
-    $this->middleware('permission:user-show')->only('show');
-}
-
-    /**
-     * Display a listing of the resource.
-     */
-public function index(Request $request)
     {
-        $data = $this->buildUsersIndexData($request);
-
-        if ($response = $this->ajaxTableResponse(
-            $request,
-            $data,
-            'admin.pages.users.partials.list',
-            'admin.pages.users.partials.modals'
-        )) {
-            return $response;
-        }
-
-        return view('admin.pages.users.index', $data);
+        $this->middleware('auth');
+        $this->middleware('permission:user-list')->only('index');
+        $this->middleware('permission:user-create')->only(['create', 'store']);
+        $this->middleware('permission:user-edit')->only(['edit', 'update', 'updatePassword', 'toggleStatus']);
+        $this->middleware('permission:user-delete')->only('destroy');
+        $this->middleware('permission:user-show')->only('show');
     }
 
-    /**
-     * @return array{users: \Illuminate\Contracts\Pagination\LengthAwarePaginator, roles: \Illuminate\Support\Collection, sessions: \Illuminate\Support\Collection, stats: array<string, int>, onlineUserIds: array<int, mixed>}
-     */
-    private function buildUsersIndexData(Request $request): array
+    public function index(Request $request): Response
     {
-        $roles = Role::all();
+        $filters = $request->only('query', 'status', 'is_active');
 
-        $sessions = DB::table('sessions')
-            ->orderByDesc('last_activity')
-            ->get()
-            ->groupBy('user_id');
+        $users = User::query()
+            ->with('roles:id,name')
+            ->when($filters['query'] ?? null, fn ($q, $search) => $q->where(fn ($q) => $q
+                ->where('name', 'like', "%{$search}%")
+                ->orWhere('email', 'like', "%{$search}%")
+                ->orWhere('phone', 'like', "%{$search}%")))
+            ->when($filters['status'] ?? null, fn ($q, $status) => $q->where('status', $status))
+            ->when(isset($filters['is_active']) && $filters['is_active'] !== '', fn ($q) => $q->where('is_active', $filters['is_active']))
+            ->latest('id')
+            ->paginate(10)
+            ->withQueryString();
 
-        $usersQuery = User::query();
+        // Last activity only for the users on this page (was: every session row in the table).
+        $lastActivity = DB::table('sessions')
+            ->whereIn('user_id', $users->pluck('id'))
+            ->selectRaw('user_id, MAX(last_activity) as last_activity')
+            ->groupBy('user_id')
+            ->pluck('last_activity', 'user_id');
 
-        if ($request->filled('query')) {
-            $search = $request->input('query');
-            $usersQuery->where(function ($q) use ($search) {
-                $q->where('name', 'like', "%{$search}%")
-                    ->orWhere('email', 'like', "%{$search}%")
-                    ->orWhere('phone', 'like', "%{$search}%");
-            });
+        $onlineSince = now()->subMinutes(self::ONLINE_MINUTES)->timestamp;
+
+        $users->through(fn (User $user) => [
+            ...$this->present($user),
+            'last_activity' => isset($lastActivity[$user->id])
+                ? Carbon::createFromTimestamp($lastActivity[$user->id])->locale('ar')->diffForHumans()
+                : null,
+            'is_online' => ($lastActivity[$user->id] ?? 0) >= $onlineSince,
+        ]);
+
+        return Inertia::render('Users/Index', [
+            'users' => $users,
+            'filters' => $filters,
+            'stats' => [
+                'total' => User::count(),
+                'active' => User::where('is_active', true)->count(),
+                'online' => DB::table('sessions')->where('last_activity', '>=', $onlineSince)->whereNotNull('user_id')->distinct()->count('user_id'),
+                'students' => User::whereHas('roles', fn ($q) => $q->where('name', 'student'))->count(),
+            ],
+        ]);
+    }
+
+    public function create(): Response
+    {
+        return Inertia::render('Users/Form', ['roles' => Role::orderBy('name')->pluck('name')]);
+    }
+
+    public function store(Request $request): RedirectResponse
+    {
+        $data = $this->validated($request);
+
+        $user = User::create([
+            ...$data,
+            'password' => Hash::make($data['password']),
+            'photo' => $this->storePhoto($request),
+            'created_by' => auth()->id(),
+        ]);
+        $user->syncRoles($request->input('roles', []));
+
+        return redirect()->route('admin.users.index')->with('success', 'تم إضافة مستخدم جديد بنجاح');
+    }
+
+    public function show(User $user): Response
+    {
+        $user->load('roles:id,name');
+
+        return Inertia::render('Users/Show', [
+            'user' => [
+                ...$this->present($user),
+                'username' => $user->username,
+                'status' => $user->status,
+                'created_at' => $user->created_at?->locale('ar')->translatedFormat('j F Y'),
+                'last_login_at' => $user->last_login_at ? Carbon::parse($user->last_login_at)->locale('ar')->diffForHumans() : null,
+                'last_login_ip' => $user->last_login_ip,
+                'permissions' => $user->getAllPermissions()->pluck('name'),
+            ],
+        ]);
+    }
+
+    public function edit(User $user): Response
+    {
+        return Inertia::render('Users/Form', [
+            'roles' => Role::orderBy('name')->pluck('name'),
+            'user' => [
+                ...$user->only('id', 'name', 'username', 'email', 'phone', 'status', 'is_active'),
+                'photo_url' => $user->photo ? asset('storage/'.$user->photo) : null,
+                'roles' => $user->getRoleNames(),
+            ],
+        ]);
+    }
+
+    public function update(Request $request, User $user): RedirectResponse
+    {
+        $data = $this->validated($request, $user);
+
+        if (filled($data['password'] ?? null)) {
+            $data['password'] = Hash::make($data['password']);
+        } else {
+            unset($data['password']);
         }
 
-        if ($request->filled('status')) {
-            $usersQuery->where('status', $request->input('status'));
+        if ($request->hasFile('photo')) {
+            if ($user->photo) {
+                Storage::disk('public')->delete($user->photo);
+            }
+            $data['photo'] = $this->storePhoto($request);
         }
 
-        $onlineThreshold = now()->subMinutes(5)->timestamp;
+        $user->update($data);
+        $user->syncRoles($request->input('roles', []));
 
-        $onlineUserIds = DB::table('sessions')
-            ->where('last_activity', '>=', $onlineThreshold)
-            ->whereNotNull('user_id')
-            ->pluck('user_id')
-            ->unique()
-            ->values()
-            ->all();
+        return redirect()->route('admin.users.index')->with('success', 'تم تحديث بيانات المستخدم بنجاح');
+    }
 
-        $stats = [
-            'total' => User::count(),
-            'active' => User::where('is_active', true)->count(),
-            'online' => count($onlineUserIds),
-            'students' => User::whereHas('roles', fn ($q) => $q->where('name', 'student'))->count(),
-            'filtered' => 0,
+    public function destroy(User $user): RedirectResponse
+    {
+        if ($user->is(auth()->user())) {
+            return back()->with('error', 'لا يمكنك حذف حسابك من هنا');
+        }
+
+        $user->delete();
+
+        return back()->with('success', 'تم حذف المستخدم بنجاح');
+    }
+
+    public function updatePassword(Request $request, User $user): RedirectResponse
+    {
+        $request->validate(['password' => 'required|string|min:8|confirmed'], $this->messages());
+
+        $user->update(['password' => Hash::make($request->password)]);
+
+        return back()->with('success', 'تم تحديث كلمة المرور بنجاح');
+    }
+
+    public function toggleStatus(User $user): RedirectResponse
+    {
+        if ($user->is(auth()->user())) {
+            return back()->with('error', 'لا يمكنك إلغاء تفعيل حسابك');
+        }
+
+        $user->update(['is_active' => ! $user->is_active]);
+
+        return back()->with('success', 'تم تحديث حالة المستخدم إلى: '.($user->is_active ? 'مفعل' : 'غير مفعل'));
+    }
+
+    /** Fields shared by the list, details and toggle dialog. */
+    private function present(User $user): array
+    {
+        return [
+            'id' => $user->id,
+            'name' => $user->name,
+            'email' => $user->email,
+            'phone' => $user->phone,
+            'is_active' => (bool) $user->is_active,
+            'photo_url' => $user->photo ? asset('storage/'.$user->photo) : null,
+            'roles' => $user->roles->pluck('name'),
         ];
-
-        if ($request->filled('is_active')) {
-            $usersQuery->where('is_active', $request->input('is_active'));
-        }
-
-        $users = $usersQuery->paginate(10)->withQueryString();
-
-        $stats['filtered'] = $users->total();
-
-        return compact('users', 'roles', 'sessions', 'stats', 'onlineUserIds');
     }
 
-
-
-
-
-    /**
-     * Show the form for creating a new resource.
-     */
-    public function create()
+    private function validated(Request $request, ?User $user = null): array
     {
-        $roles = Role::all();
-        return view("admin.pages.users.create" ,compact("roles"));
-    }
-
-    /**
-     * Store a newly created resource in storage.
-     */
-    public function store(Request $request)
-    {
-        // التحقق من صحة البيانات
-        $request->validate([
+        $data = $request->validate([
             'name' => 'required|string|max:255',
-            'username' => 'nullable|string|max:255|unique:users,username',
-            'email' => 'required|string|email|max:255|unique:users,email',
-            'phone' => 'nullable|string|max:20|unique:users,phone',
-            'password' => 'required|string|min:8|confirmed',
+            'username' => ['nullable', 'string', 'max:255', Rule::unique('users')->ignore($user)],
+            'email' => ['required', 'string', 'email', 'max:255', Rule::unique('users')->ignore($user)],
+            'phone' => ['nullable', 'string', 'max:20', Rule::unique('users')->ignore($user)],
+            'password' => [$user ? 'nullable' : 'required', 'string', 'min:8', 'confirmed'],
             'status' => 'required|in:active,inactive,banned',
             'is_active' => 'boolean',
             'roles' => 'array',
+            'roles.*' => 'exists:roles,name',
             'photo' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:2048',
-        ], [
+        ], $this->messages());
+
+        unset($data['roles'], $data['photo']);
+        $data['is_active'] = $request->boolean('is_active');
+
+        return $data;
+    }
+
+    private function storePhoto(Request $request): ?string
+    {
+        if (! $request->hasFile('photo')) {
+            return null;
+        }
+
+        $photo = $request->file('photo');
+
+        return $photo->storeAs('users/photos', time().'_'.$photo->getClientOriginalName(), 'public');
+    }
+
+    private function messages(): array
+    {
+        return [
             'name.required' => 'الاسم مطلوب',
             'email.required' => 'البريد الإلكتروني مطلوب',
             'email.email' => 'البريد الإلكتروني غير صحيح',
@@ -162,241 +239,6 @@ public function index(Request $request)
             'photo.image' => 'يجب أن يكون الملف صورة',
             'photo.mimes' => 'نوع الصورة غير مدعوم',
             'photo.max' => 'حجم الصورة يجب أن يكون أقل من 2 ميجابايت',
-        ]);
-
-        // معالجة الصورة
-        $photoPath = null;
-        if ($request->hasFile('photo')) {
-            $photo = $request->file('photo');
-            $photoName = time() . '_' . $photo->getClientOriginalName();
-            $photoPath = $photo->storeAs('users/photos', $photoName, 'public');
-        }
-
-        // إنشاء المستخدم
-        $user = User::create([
-            'name' => $request->name,
-            'username' => $request->username,
-            'email' => $request->email,
-            'phone' => $request->phone,
-            'password' => Hash::make($request->password),
-            'status' => $request->status,
-            'is_active' => $request->has('is_active'),
-            'photo' => $photoPath,
-            'created_by' => auth()->id(), // المستخدم الذي أنشأ هذا الحساب
-        ]);
-
-        // تعيين الأدوار
-        if ($request->has('roles')) {
-            $user->syncRoles($request->roles);
-        }
-
-        return redirect()->route("admin.users.index")->with("success" , "تم إضافة مستخدم جديد بنجاح");
-    }
-
-    /**
-     * Display the specified resource.
-     */
-    public function show(string $id)
-    {
-        $user = User::findOrFail($id);
-        return view("admin.pages.users.profile" , compact("user"));
-    }
-
-    /**
-     * Show the form for editing the specified resource.
-     */
-    public function edit(string $id)
-    {
-        $user = User::findOrFail($id);
-        $roles = Role::all();
-        return view("admin.pages.users.edit" ,compact("roles" , "user"));
-    }
-
-    /**
-     * Update the specified resource in storage.
-     */
-    public function update(Request $request, $id)
-    {
-        $user = User::findOrFail($id);
-
-        // التحقق من صحة البيانات
-        $request->validate([
-            'name' => 'required|string|max:255',
-            'username' => 'nullable|string|max:255|unique:users,username,' . $id,
-            'email' => 'required|string|email|max:255|unique:users,email,' . $id,
-            'phone' => 'nullable|string|max:20|unique:users,phone,' . $id,
-            'password' => 'nullable|string|min:8|confirmed',
-            'status' => 'required|in:active,inactive,banned',
-            'is_active' => 'boolean',
-            'roles' => 'array',
-            'photo' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:2048',
-        ], [
-            'name.required' => 'الاسم مطلوب',
-            'email.required' => 'البريد الإلكتروني مطلوب',
-            'email.email' => 'البريد الإلكتروني غير صحيح',
-            'email.unique' => 'البريد الإلكتروني مستخدم بالفعل',
-            'username.unique' => 'اسم المستخدم مستخدم بالفعل',
-            'phone.unique' => 'رقم الهاتف مستخدم بالفعل',
-            'password.min' => 'كلمة المرور يجب أن تكون 8 أحرف على الأقل',
-            'password.confirmed' => 'تأكيد كلمة المرور غير متطابق',
-            'status.required' => 'حالة المستخدم مطلوبة',
-            'photo.image' => 'يجب أن يكون الملف صورة',
-            'photo.mimes' => 'نوع الصورة غير مدعوم',
-            'photo.max' => 'حجم الصورة يجب أن يكون أقل من 2 ميجابايت',
-        ]);
-
-        // تجهيز البيانات للتحديث
-        $updateData = [
-            'name' => $request->name,
-            'username' => $request->username,
-            'email' => $request->email,
-            'phone' => $request->phone,
-            'status' => $request->status,
-            'is_active' => $request->has('is_active'),
         ];
-
-        // تحديث كلمة المرور فقط إذا تم إدخالها
-        if ($request->filled('password')) {
-            $updateData['password'] = Hash::make($request->password);
-        }
-
-        // معالجة الصورة
-        if ($request->hasFile('photo')) {
-            // حذف الصورة القديمة إذا كانت موجودة
-            if ($user->photo) {
-                \Storage::disk('public')->delete($user->photo);
-            }
-
-            $photo = $request->file('photo');
-            $photoName = time() . '_' . $photo->getClientOriginalName();
-            $photoPath = $photo->storeAs('users/photos', $photoName, 'public');
-            $updateData['photo'] = $photoPath;
-        }
-
-        // تحديث المستخدم
-        $user->update($updateData);
-
-        // تحديث الأدوار
-        if ($request->has('roles')) {
-            $user->syncRoles($request->roles);
-        }
-
-        return redirect()->route('admin.users.index')->with('success', 'تم تحديث بيانات المستخدم بنجاح');
     }
-
-    /**
-     * Remove the specified resource from storage.
-     */
-    public function destroy($id)
-    {
-        $user = User::findOrFail($id);
-        $user->delete();
-        return redirect()->route("admin.users.index")->with("success" , "تم حذف المستخدم بنجاح");
-    }
-
-
-
-    public function updatePassword(Request $request, User $user)
-{
-    $request->validate([
-        'password' => 'required|string|min:8|confirmed',
-    ], [
-        'password.required' => 'كلمة المرور مطلوبة',
-        'password.min' => 'كلمة المرور يجب أن تكون 8 أحرف على الأقل',
-        'password.confirmed' => 'تأكيد كلمة المرور غير متطابق',
-    ]);
-
-    $user->update([
-        'password' => Hash::make($request->password),
-    ]);
-
-    return redirect()->route('admin.users.index')->with('success', 'تم تحديث كلمة المرور بنجاح');
-}
-
-/**
- * تبديل حالة المستخدم (تفعيل/إلغاء تفعيل)
- */
-public function toggleStatus(Request $request, $id)
-{
-    try {
-        \Log::info('Toggle status request received', [
-            'user_id' => $id,
-            'request_data' => $request->all(),
-            'request_method' => $request->method(),
-            'request_url' => $request->url(),
-            'request_headers' => $request->headers->all(),
-            'auth_user' => auth()->id()
-        ]);
-
-        $user = User::findOrFail($id);
-
-        \Log::info('User found', [
-            'user_id' => $user->id,
-            'user_name' => $user->name,
-            'current_is_active' => $user->is_active
-        ]);
-
-        // التحقق من أن المستخدم لا يحاول إلغاء تفعيل نفسه
-        if ($user->id === auth()->id()) {
-            \Log::warning('User tried to deactivate themselves', [
-                'user_id' => $user->id
-            ]);
-
-            return response()->json([
-                'success' => false,
-                'message' => 'لا يمكنك إلغاء تفعيل حسابك'
-            ], 400);
-        }
-
-        // حفظ الحالة القديمة
-        $oldStatus = $user->is_active;
-
-        // تبديل الحالة
-        $newStatus = !$user->is_active;
-
-        // تحديث الحالة باستخدام update للتأكد من التحديث
-        $user->update(['is_active' => $newStatus]);
-
-        // إعادة تحميل المستخدم للتأكد من الحصول على القيمة المحدثة
-        $user->refresh();
-
-        \Log::info('User status updated', [
-            'user_id' => $user->id,
-            'user_name' => $user->name,
-            'old_status' => $oldStatus,
-            'new_status' => $user->is_active,
-            'toggled_by' => auth()->id()
-        ]);
-
-        $status = $user->is_active ? 'مفعل' : 'غير مفعل';
-
-        $response = [
-            'success' => true,
-            'message' => "تم تحديث حالة المستخدم إلى: {$status}",
-            'is_active' => (bool) $user->is_active
-        ];
-
-        \Log::info('Toggle status response', [
-            'user_id' => $user->id,
-            'response' => $response
-        ]);
-
-        return response()->json($response);
-
-    } catch (\Exception $e) {
-        \Log::error('Error toggling user status', [
-            'user_id' => $id,
-            'error' => $e->getMessage(),
-            'trace' => $e->getTraceAsString(),
-            'toggled_by' => auth()->id()
-        ]);
-
-        return response()->json([
-            'success' => false,
-            'message' => 'حدث خطأ أثناء تحديث حالة المستخدم: ' . $e->getMessage()
-        ], 500);
-    }
-}
-
-
 }

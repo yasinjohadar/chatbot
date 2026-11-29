@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Services\StorageSettingsService;
 use Illuminate\Http\Request;
+use Inertia\Inertia;
 
 class StorageSettingsController extends Controller
 {
@@ -21,7 +22,10 @@ class StorageSettingsController extends Controller
         $settings = $this->storageSettings->getSettings();
         $driverModes = $this->storageSettings->driverModes();
 
-        return view('admin.settings.storage.index', compact('settings', 'driverModes'));
+        return Inertia::render('Storage/Settings', [
+            'settings' => $settings,
+            'driverModes' => collect($driverModes)->map(fn ($label, $value) => ['value' => $value, 'label' => $label])->values(),
+        ]);
     }
 
     public function update(Request $request)

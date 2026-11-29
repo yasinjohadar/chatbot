@@ -10,7 +10,8 @@ use App\Services\WhatsApp\WhatsAppSettingsService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\View\View;
+use Inertia\Inertia;
+use Inertia\Response;
 
 class EvolutionSettingsController extends Controller
 {
@@ -19,7 +20,7 @@ class EvolutionSettingsController extends Controller
         private EvolutionService $evolutionService
     ) {}
 
-    public function index(): View
+    public function index(): Response
     {
         $this->settingsService->initializeDefaults();
         $settings = $this->settingsService->getSettings();
@@ -38,13 +39,26 @@ class EvolutionSettingsController extends Controller
             }
         }
 
-        return view('admin.pages.evolution-api.settings.index', [
-            'settings' => $settings,
-            'hasApiKey' => ($settings['evolution_api_key'] ?? '') !== '',
-            'apiInfo' => $apiInfo,
-            'connection' => $connection,
+        $hasApiKey = ($settings['evolution_api_key'] ?? '') !== '';
+
+        // Secrets (API key / webhook secret) never leave the server.
+        return Inertia::render('Evolution/Settings', [
+            'settings' => [
+                'evolution_base_url' => $settings['evolution_base_url'] ?? '',
+                'evolution_instance_name' => $settings['evolution_instance_name'] ?? '',
+                'evolution_rotation_enabled' => (bool) ($settings['evolution_rotation_enabled'] ?? true),
+            ],
+            'hasApiKey' => $hasApiKey,
+            'apiInfo' => $apiInfo ? [
+                'version' => $apiInfo['version'] ?? null,
+                'clientName' => $apiInfo['clientName'] ?? null,
+            ] : null,
+            'connectionState' => $connection['instance']['state'] ?? null,
             'webhookUrl' => $this->evolutionService->webhookUrl(),
-            'syncedInstances' => EvolutionInstance::orderBy('instance_name')->get(['instance_name', 'phone_number', 'connection_status']),
+            'syncedInstances' => EvolutionInstance::orderBy('instance_name')
+                ->get(['instance_name', 'phone_number', 'connection_status'])
+                ->map(fn ($i) => $i->only('instance_name', 'phone_number', 'connection_status'))
+                ->values(),
             'rotationPoolCount' => EvolutionInstance::rotationPoolCount(),
         ]);
     }

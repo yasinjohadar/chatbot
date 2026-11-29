@@ -1,7 +1,6 @@
 <?php
 
 it('returns a successful response', function () {
-    $response = $this->get('/');
-
-    $response->assertStatus(200);
+    // No public frontend: the home page sends visitors to the admin panel.
+    $this->get('/')->assertRedirect(route('admin.dashboard'));
 });

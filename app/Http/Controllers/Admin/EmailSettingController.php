@@ -7,6 +7,8 @@ use App\Models\EmailSetting;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Log;
+use Inertia\Inertia;
+use Inertia\Response;
 use Swift_TransportException;
 
 class EmailSettingController extends Controller
@@ -14,7 +16,7 @@ class EmailSettingController extends Controller
     /**
      * Display email settings
      */
-    public function index()
+    public function index(): Response
     {
         $settings = EmailSetting::orderBy('created_at', 'desc')->get();
         $activeSettings = EmailSetting::getActive();
@@ -27,16 +29,40 @@ class EmailSettingController extends Controller
             'tested' => $settings->filter(fn ($s) => ! empty($s->test_results))->count(),
         ];
 
-        return view('admin.settings.email.index', compact('settings', 'activeSettings', 'providers', 'stats'));
+        $providerName = fn (EmailSetting $s) => $providers[$s->provider]['name'] ?? 'مخصص';
+
+        return Inertia::render('Settings/Email/Index', [
+            'settings' => $settings->map(fn (EmailSetting $s) => [
+                'id' => $s->id,
+                'provider' => $s->provider,
+                'provider_name' => $providerName($s),
+                'mail_host' => $s->mail_host,
+                'mail_port' => $s->mail_port,
+                'mail_from_address' => $s->mail_from_address,
+                'mail_encryption' => strtoupper((string) $s->mail_encryption),
+                'is_active' => (bool) $s->is_active,
+                'test_status' => $s->test_results ? ($s->test_results['status'] ?? null) : null,
+                'last_tested_at' => $s->last_tested_at?->diffForHumans(),
+            ])->values(),
+            'activeSettings' => $activeSettings ? [
+                'provider_name' => $providerName($activeSettings),
+                'mail_from_address' => $activeSettings->mail_from_address,
+                'mail_encryption' => strtoupper((string) $activeSettings->mail_encryption),
+                'last_tested_at' => $activeSettings->last_tested_at?->diffForHumans(),
+            ] : null,
+            'stats' => $stats,
+        ]);
     }
 
     /**
      * Show create form
      */
-    public function create()
+    public function create(): Response
     {
-        $providers = EmailSetting::getProviderPresets();
-        return view('admin.settings.email.create', compact('providers'));
+        return Inertia::render('Settings/Email/Form', [
+            'providers' => (object) EmailSetting::getProviderPresets(),
+            'defaultFromName' => (string) config('app.name'),
+        ]);
     }
 
     /**
@@ -68,10 +94,15 @@ class EmailSettingController extends Controller
     /**
      * Show edit form
      */
-    public function edit(EmailSetting $emailSetting)
+    public function edit(EmailSetting $emailSetting): Response
     {
-        $providers = EmailSetting::getProviderPresets();
-        return view('admin.settings.email.edit', compact('emailSetting', 'providers'));
+        return Inertia::render('Settings/Email/Form', [
+            'providers' => (object) EmailSetting::getProviderPresets(),
+            'emailSetting' => [
+                ...$emailSetting->only('id', 'provider', 'mail_host', 'mail_port', 'mail_username', 'mail_encryption', 'mail_from_address', 'mail_from_name'),
+                'is_active' => (bool) $emailSetting->is_active,
+            ],
+        ]);
     }
 
     /**
