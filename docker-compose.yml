@@ -90,11 +90,12 @@ services:
       AUTORUN_PRODUCTION_SEED: ${AUTORUN_PRODUCTION_SEED:-true}
       HEALTHCHECK_PATH: /up
     healthcheck:
-      test: ["CMD", "healthcheck-http"]
+      # /up boots Laravel, so this also proves APP_KEY / DB / Redis config are valid.
+      test: ["CMD-SHELL", "curl --fail --silent --show-error http://localhost:8080/up || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 5
-      start_period: 90s
+      start_period: 120s
 
   horizon:
     <<: *app
