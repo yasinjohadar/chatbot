@@ -12,6 +12,7 @@ interface Props {
 
 export default function Login({ devLogin, demo }: Props) {
     const [showPassword, setShowPassword] = useState(false);
+    const [demoLoading, setDemoLoading] = useState(false);
     const form = useForm({
         email: demo?.email ?? '',
         password: demo?.password ?? '',
@@ -24,15 +25,17 @@ export default function Login({ devLogin, demo }: Props) {
         form.post(route('login'), { onFinish: () => form.reset('password') });
     };
 
+    const demoLogin = () => router.post(route('demo.login'), {}, { onStart: () => setDemoLoading(true), onFinish: () => setDemoLoading(false) });
+
     return (
         <>
             <AuthHeading title="تسجيل الدخول" subtitle="أدخل بريدك وكلمة المرور للوصول إلى لوحة التحكم." />
 
             {demo && (
-                <div className="auth-demo">
-                    <i className="ri-information-line" aria-hidden="true" />
-                    <span>عبّأنا بيانات الحساب التجريبي. اضغط «تسجيل الدخول» لتجربة اللوحة.</span>
-                </div>
+                <button type="button" className="btn btn-success w-100 mb-4" disabled={demoLoading} onClick={demoLogin}>
+                    {demoLoading ? <span className="spinner-border spinner-border-sm me-2" aria-hidden="true" /> : <i className="ri-flashlight-line me-2" aria-hidden="true" />}
+                    دخول سريع بالحساب التجريبي
+                </button>
             )}
 
             <form onSubmit={submit}>

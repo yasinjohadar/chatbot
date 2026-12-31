@@ -25,6 +25,10 @@ Route::middleware('guest')->group(function () {
 
     Route::post('login', [AuthenticatedSessionController::class, 'store']);
 
+    Route::post('demo-login', [AuthenticatedSessionController::class, 'demo'])
+        ->middleware('throttle:20,1')
+        ->name('demo.login');
+
     // Local-only: one-click login as the seeded admin (never registered outside APP_ENV=local).
     if (app()->environment('local')) {
         Route::post('dev-login', function (Request $request) {

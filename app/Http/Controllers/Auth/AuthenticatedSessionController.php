@@ -49,6 +49,22 @@ class AuthenticatedSessionController extends Controller
         return Inertia::location(redirect()->intended(route('dashboard', absolute: false))->getTargetUrl());
     }
 
+    /** One click on the login page signs in to the demo account, while LOGIN_DEMO_AUTOFILL is on. */
+    public function demo(Request $request): \Symfony\Component\HttpFoundation\Response
+    {
+        abort_unless(DemoLogin::enabled(), 404);
+
+        $user = DemoLogin::user();
+        if ($user === null) {
+            return back()->withErrors(['email' => 'الحساب التجريبي غير متاح الآن.']);
+        }
+
+        Auth::login($user);
+        $request->session()->regenerate();
+
+        return Inertia::location(redirect()->intended(route('dashboard', absolute: false))->getTargetUrl());
+    }
+
     /**
      * Destroy an authenticated session.
      */

@@ -92,22 +92,6 @@
     font-size: 1.15rem;
 }
 
-.auth-demo {
-    display: flex;
-    gap: 0.6rem;
-    margin-block-end: 1.5rem;
-    padding: 0.75rem 0.9rem;
-    border-radius: 0.65rem;
-    background: rgba(var(--primary-rgb), 0.08);
-    font-size: 0.85rem;
-    line-height: 1.6;
-}
-.auth-demo i {
-    color: rgb(var(--primary-rgb));
-    font-size: 1.1rem;
-    line-height: 1.3;
-}
-
 .auth-aside {
     display: none;
 }
