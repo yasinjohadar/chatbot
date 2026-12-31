@@ -63,7 +63,7 @@ it('falls back to Tavily search + page fetch for providers without built-in web 
     expect(promptedTools())->toBe(['search_knowledge_base', 'search_web', 'fetch_page']);
 });
 
-it('pauses the chat for a human when the handoff tool runs', function () {
+it('puts the chat on the waiting list, without silencing the bot, when the handoff tool runs', function () {
     $chat = WhatsAppChat::forJid('support', '963911111111@s.whatsapp.net', false);
     $activity = new ToolActivity;
 
@@ -72,6 +72,8 @@ it('pauses the chat for a human when the handoff tool runs', function () {
     $chat->refresh();
     expect($activity->handoffRequested)->toBeTrue()
         ->and($chat->paused_reason)->toBe('handoff')
+        ->and($chat->isBotPaused())->toBeFalse()
+        ->and($chat->isAwaitingHuman())->toBeTrue()
         ->and($chat->bot_paused_until->diffInHours(now(), true))->toBeGreaterThan(23)
         ->and(WhatsAppChat::awaitingHuman()->count())->toBe(1);
 });

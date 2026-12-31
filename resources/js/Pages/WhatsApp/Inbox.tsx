@@ -25,6 +25,7 @@ interface SelectedChat {
     chat_jid: string;
     phone: string | null;
     is_group: boolean;
+    awaiting_human: boolean;
     paused: boolean;
     paused_reason: 'staff' | 'handoff' | 'manual' | null;
     paused_until: string | null;
@@ -211,8 +212,15 @@ export default function Inbox({ chats, filters, selected, messages }: Props) {
                                 </div>
 
                                 {selected.handoff_reason && (
-                                    <div className="alert alert-warning border-0 rounded-0 mb-0 py-2">
-                                        <i className="ri-customer-service-2-line me-1" /> طلب التحدث مع موظف: {selected.handoff_reason}
+                                    <div className="alert alert-warning border-0 rounded-0 mb-0 py-2 d-flex align-items-center flex-wrap gap-2">
+                                        <span>
+                                            <i className="ri-customer-service-2-line me-1" /> طلب التحدث مع موظف: {selected.handoff_reason}
+                                        </span>
+                                        {!selected.paused && (
+                                            <button type="button" className="btn btn-sm btn-light border ms-auto" onClick={() => resume.open(selected)} disabled={resume.processing}>
+                                                <i className="ri-check-line me-1" /> إنهاء الانتظار
+                                            </button>
+                                        )}
                                     </div>
                                 )}
 
@@ -281,10 +289,10 @@ export default function Inbox({ chats, filters, selected, messages }: Props) {
                 processing={resume.processing}
                 variant="success"
                 icon="ri-play-circle-line"
-                title="إعادة تفعيل المجيب الآلي"
-                message="سيعود المجيب للرد على الرسائل الجديدة في هذه المحادثة."
+                title={resume.target?.paused ? 'إعادة تفعيل المجيب الآلي' : 'إنهاء انتظار الموظف'}
+                message={resume.target?.paused ? 'سيعود المجيب للرد على الرسائل الجديدة في هذه المحادثة.' : 'ستُزال المحادثة من قائمة الانتظار، ويواصل المجيب الرد.'}
                 subject={resume.target?.title}
-                confirmText="نعم، أعد التفعيل"
+                confirmText={resume.target?.paused ? 'نعم، أعد التفعيل' : 'نعم، أنهِ الانتظار'}
             />
         </>
     );

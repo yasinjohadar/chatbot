@@ -131,8 +131,8 @@ class ContactIdentity
 
         WhatsAppBotRun::where('chat_id', $hidden->id)->update(['chat_id' => $chat->id]);
 
-        // Keep the longer pause, whichever chat has it.
-        $pause = $hidden->isBotPaused() && (! $chat->isBotPaused() || $hidden->bot_paused_until->gt($chat->bot_paused_until))
+        // Keep the longer pause (or wait for staff), whichever chat has it.
+        $pause = $hidden->bot_paused_until?->isFuture() && (! $chat->bot_paused_until?->isFuture() || $hidden->bot_paused_until->gt($chat->bot_paused_until))
             ? $hidden->only(['bot_paused_until', 'paused_reason', 'handoff_requested_at', 'handoff_reason'])
             : [];
         $chat->update([

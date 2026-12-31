@@ -15,6 +15,7 @@ interface ChatRow {
     chat_jid: string;
     phone: string | null;
     is_group: boolean;
+    awaiting_human: boolean;
     paused: boolean;
     paused_reason: 'staff' | 'handoff' | 'manual' | null;
     paused_until: string | null;
@@ -70,7 +71,7 @@ export default function Chats({ chats, filters, stats }: Props) {
                             <i className={`${r.icon} me-1`} />
                             {r.label}
                         </span>
-                        {c.paused_until && <span className="d-block text-muted fs-11 mt-1">يعود المجيب {c.paused_until}</span>}
+                        {c.paused && c.paused_until && <span className="d-block text-muted fs-11 mt-1">يعود المجيب {c.paused_until}</span>}
                     </div>
                 ) : (
                     <span className="badge-soft badge-soft-success">
@@ -124,8 +125,8 @@ export default function Chats({ chats, filters, stats }: Props) {
                             <i className="ri-whatsapp-line" />
                         </a>
                     )}
-                    {c.paused && (
-                        <button type="button" className="action-btn" title="إعادة تفعيل المجيب" onClick={() => resume.open(c)}>
+                    {(c.paused || c.awaiting_human) && (
+                        <button type="button" className="action-btn" title={c.paused ? 'إعادة تفعيل المجيب' : 'إنهاء الانتظار'} onClick={() => resume.open(c)}>
                             <i className="ri-play-circle-line" />
                         </button>
                     )}
@@ -145,7 +146,7 @@ export default function Chats({ chats, filters, stats }: Props) {
             <StatGrid
                 items={[
                     { variant: 'orange', icon: 'ri-customer-service-2-line', label: 'تنتظر موظفاً', value: stats.handoff, hint: 'طلب العميل التحدث مع الفريق', col: 'col-sm-6 col-xl-4' },
-                    { variant: 'cyan', icon: 'ri-pause-circle-line', label: 'المجيب متوقف', value: stats.paused, hint: 'تحويل أو رد من الهاتف أو يدوي', col: 'col-sm-6 col-xl-4' },
+                    { variant: 'cyan', icon: 'ri-pause-circle-line', label: 'المجيب متوقف', value: stats.paused, hint: 'رد من الفريق أو إيقاف يدوي', col: 'col-sm-6 col-xl-4' },
                     { variant: 'purple', icon: 'ri-chat-3-line', label: 'كل المحادثات', value: stats.total, hint: 'خاصة ومجموعات', col: 'col-sm-6 col-xl-4' },
                 ]}
             />
@@ -159,7 +160,7 @@ export default function Chats({ chats, filters, stats }: Props) {
                     onChange={(v) => set('filter', v || 'all')}
                     options={[
                         { value: 'handoff', label: 'تنتظر موظفاً' },
-                        { value: 'paused', label: 'المجيب متوقف' },
+                        { value: 'paused', label: 'المنتظرة والمتوقفة' },
                     ]}
                 />
             </FilterPanel>

@@ -184,6 +184,26 @@ describe('no question is lost', function () {
     });
 });
 
+it('keeps answering after a handoff until staff reply', function () {
+    WhatsAppAssistant::fake(['جواب 1', 'جواب 2']);
+    $key = customerWrites('HO1', 'سؤال؟');
+    $chat = WhatsAppChat::sole();
+    $chat->requestHandoff('طلب موظفاً', now()->addDay());
+    answerNow($key);
+
+    // Still waiting for staff: answered, told not to hand over again, and still on the list.
+    expect(deliveredReplies())->toBe(['جواب 1'])
+        ->and($chat->fresh()->isAwaitingHuman())->toBeTrue();
+    WhatsAppAssistant::assertPrompted(fn ($prompt) => str_contains((string) $prompt->agent->instructions(), 'محوّلة بالفعل إلى الفريق')
+        && ! collect($prompt->agent->tools())->contains(fn ($tool) => $tool instanceof App\Ai\Tools\RequestHumanHandoff));
+
+    // Staff answer: now the bot is quiet.
+    $chat->fresh()->update(['paused_reason' => 'staff', 'bot_paused_until' => now()->addHour(), 'handoff_requested_at' => null]);
+    $this->travel(1)->minutes();
+    answerNow(customerWrites('HO2', 'سؤال آخر؟'));
+    expect(deliveredReplies())->toBe(['جواب 1']);
+});
+
 it('stores but does not answer a message delivered hours late', function () {
     customerWrites('O1', 'قديمة', now()->subHours(5)->getTimestamp());
     Queue::assertNotPushed(ProcessWhatsAppAutoReplyJob::class);

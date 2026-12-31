@@ -15,7 +15,7 @@ use Inertia\Inertia;
 use Inertia\Response;
 
 /**
- * WhatsApp conversations where the bot is quiet: waiting for a staff member (handoff),
+ * WhatsApp conversations that need the team: waiting for a staff member (handoff),
  * paused because staff replied from the phone, or paused by hand.
  */
 class WhatsAppChatController extends Controller
@@ -41,8 +41,9 @@ class WhatsAppChatController extends Controller
                     'chat_jid' => $chat->chat_jid,
                     'phone' => $chat->is_group ? null : WhatsAppLead::phoneFromJid($chat->chat_jid),
                     'is_group' => $chat->is_group,
+                    'awaiting_human' => $chat->isAwaitingHuman(),
                     'paused' => $chat->isBotPaused(),
-                    'paused_reason' => $chat->isBotPaused() ? $chat->paused_reason : null,
+                    'paused_reason' => $chat->isBotPaused() || $chat->isAwaitingHuman() ? $chat->paused_reason : null,
                     'paused_until' => $chat->bot_paused_until?->locale('ar')->diffForHumans(),
                     'handoff_reason' => $chat->handoff_reason,
                     'handoff_at' => $chat->handoff_requested_at?->locale('ar')->diffForHumans(),
@@ -57,7 +58,7 @@ class WhatsAppChatController extends Controller
             'filters' => ['filter' => $filter, 'query' => $request->input('query', '')],
             'stats' => [
                 'handoff' => WhatsAppChat::awaitingHuman()->count(),
-                'paused' => WhatsAppChat::where('bot_paused_until', '>', now())->count(),
+                'paused' => WhatsAppChat::where('bot_paused_until', '>', now())->where('paused_reason', '!=', WhatsAppChat::PAUSE_HANDOFF)->count(),
                 'total' => WhatsAppChat::count(),
             ],
         ]);
@@ -88,7 +89,7 @@ class WhatsAppChatController extends Controller
                     'id' => $chat->id,
                     'title' => $chat->title ?: $this->jidLabel($chat->chat_jid),
                     'is_group' => $chat->is_group,
-                    'awaiting_human' => $chat->handoff_requested_at !== null && $chat->isBotPaused(),
+                    'awaiting_human' => $chat->isAwaitingHuman(),
                     'paused' => $chat->isBotPaused(),
                     'last_message' => $last ? mb_substr((string) ($last->body ?: $this->typeLabel($last->type)), 0, 80) : null,
                     'last_outbound' => $last?->direction === WhatsAppMessage::DIRECTION_OUTBOUND,
@@ -107,10 +108,11 @@ class WhatsAppChatController extends Controller
                 'chat_jid' => $selected->chat_jid,
                 'phone' => $selected->is_group ? null : WhatsAppLead::phoneFromJid($selected->chat_jid),
                 'is_group' => $selected->is_group,
+                'awaiting_human' => $selected->isAwaitingHuman(),
                 'paused' => $selected->isBotPaused(),
                 'paused_reason' => $selected->isBotPaused() ? $selected->paused_reason : null,
                 'paused_until' => $selected->bot_paused_until?->locale('ar')->diffForHumans(),
-                'handoff_reason' => $selected->handoff_requested_at ? $selected->handoff_reason : null,
+                'handoff_reason' => $selected->isAwaitingHuman() ? $selected->handoff_reason : null,
             ] : null,
             'messages' => $selected ? $selected->messages()->latest('id')->limit(80)->get()->reverse()->values()->map(fn (WhatsAppMessage $m) => [
                 'id' => $m->id,

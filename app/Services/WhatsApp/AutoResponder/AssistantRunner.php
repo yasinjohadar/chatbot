@@ -56,13 +56,18 @@ class AssistantRunner
             new SearchKnowledgeBase($this->retriever, $mode === self::MODE_TECHNICAL ? BotKnowledgeSource::AUDIENCE_TECHNICAL : BotKnowledgeSource::AUDIENCE_CUSTOMER, $activity),
             ...$webTools,
         ];
+        $awaitingHuman = (bool) $chat?->isAwaitingHuman();
         if ($mode === self::MODE_CUSTOMER) {
             $tools[] = new GetMarketingFacts($activity);
+        }
+        if ($mode === self::MODE_CUSTOMER && ! $awaitingHuman) {
             $tools[] = new RequestHumanHandoff($chat, (int) ($settings['auto_reply_handoff_max_hours'] ?? 24), $activity, (bool) ($settings['auto_reply_general_knowledge_enabled'] ?? true));
+        }
+        if ($mode === self::MODE_CUSTOMER) {
             $tools[] = new SaveLead($chat, $activity);
         }
 
-        $instructions = $this->prompts->buildAgentInstructions($mode, $settings, $question, $webTools !== [], $previousQuestion, $activity);
+        $instructions = $this->prompts->buildAgentInstructions($mode, $settings, $question, $webTools !== [], $previousQuestion, $activity, $awaitingHuman);
         $agent = new WhatsAppAssistant($instructions, $tools, $history, $this->providerOptions($mode, $settings, $model));
 
         $startedAt = hrtime(true);

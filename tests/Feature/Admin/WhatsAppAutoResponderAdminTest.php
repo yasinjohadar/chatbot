@@ -58,6 +58,9 @@ it('lists paused chats and resumes the bot', function () {
         ->assertInertia(fn (Assert $page) => $page->component('WhatsApp/Chats')
             ->has('chats.data', 1)
             ->where('chats.data.0.paused_reason', 'handoff')
+            ->where('chats.data.0.paused', false)
+            ->where('chats.data.0.awaiting_human', true)
+            ->where('stats.paused', 0)
             ->where('stats.handoff', 1)
             ->where('awaitingHuman', 1));
 

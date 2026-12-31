@@ -82,8 +82,9 @@ class WhatsAppAutoReplyPromptBuilder
      * @param  string  $mode  customer (private chats) | technical (community groups)
      * @param  bool  $canSearchWeb  a web search tool is available for this run
      * @param  string|null  $previousQuestion  the asker's previous message, so follow-ups ("and in Laravel 11?") find their topic
+     * @param  bool  $awaitingHuman  the customer was already handed over and staff have not answered yet
      */
-    public function buildAgentInstructions(string $mode, array $settings, string $question, bool $canSearchWeb, ?string $previousQuestion = null, ?ToolActivity $activity = null): string
+    public function buildAgentInstructions(string $mode, array $settings, string $question, bool $canSearchWeb, ?string $previousQuestion = null, ?ToolActivity $activity = null, bool $awaitingHuman = false): string
     {
         $searchQuery = $mode === 'technical' ? self::retrievalQuery($question, $previousQuestion) : $question;
         $base = $mode === 'technical'
@@ -104,6 +105,10 @@ class WhatsAppAutoReplyPromptBuilder
             }
         }
 
+        $timezone = (string) ($settings['auto_reply_hours_timezone'] ?? 'Asia/Damascus');
+        $base .= "\n\n=== الوقت ===\n- تاريخ اليوم: ".now($timezone)->format('Y-m-d').'. معرفتك تتوقف عند تاريخ تدريبك وقد مرّت أشهر أو سنوات بعده.'
+            ."\n- ما يتغير مع الوقت (رؤساء الدول وأصحاب المناصب، الأخبار، أسعار العملات والمنتجات، آخر الإصدارات، نتائج المباريات): لا تجزم به من ذاكرتك. إن لم يؤكده بحث أو مرجع أمامك، فقل إن معلومتك قد تكون قديمة وانصح بالتحقق من مصدر حديث.";
+
         $rules = ['=== استخدام الأدوات ==='];
         $rules[] = '- ابحث في المعرفة الداخلية أولاً بأداة search_knowledge_base إذا لم تكفِ المقاطع المسترجعة أعلاه.';
         if ($canSearchWeb) {
@@ -118,9 +123,11 @@ class WhatsAppAutoReplyPromptBuilder
             $rules[] = $offHours;
         }
         if ($mode === 'customer') {
-            $rules[] = ($settings['auto_reply_general_knowledge_enabled'] ?? true)
+            $rules[] = $awaitingHuman
+                ? '- هذه المحادثة محوّلة بالفعل إلى الفريق ولم يرد أحد الأعضاء بعد. واصل الإجابة عن أسئلة المستخدم بشكل طبيعي، ولا تذكر التحويل ولا تكرره إلا إذا سأل عنه، فأخبره حينها أن طلبه وصل وأن الفريق سيتواصل معه.'
+                : (($settings['auto_reply_general_knowledge_enabled'] ?? true)
                 ? '- استدعِ أداة request_human_handoff فقط إذا طلب المستخدم التحدث مع موظف أو وافق على عرضك تحويله، أو كان الطلب إجراءً إدارياً يخص حسابه، ثم أخبره بلطف أن الفريق سيتواصل معه. عدم وجود الجواب في المعرفة الداخلية ليس سبباً للتحويل.'
-                : '- إذا طلب المستخدم التحدث مع موظف، أو لم تجد جواباً موثوقاً بعد البحث، أو كان الطلب إجراءً إدارياً، استدعِ أداة request_human_handoff ثم أخبره بلطف أن الفريق سيتواصل معه.';
+                : '- إذا طلب المستخدم التحدث مع موظف، أو لم تجد جواباً موثوقاً بعد البحث، أو كان الطلب إجراءً إدارياً، استدعِ أداة request_human_handoff ثم أخبره بلطف أن الفريق سيتواصل معه.');
             $rules[] = '- إذا أظهر المستخدم اهتماماً فعلياً بالتسجيل أو الاشتراك أو بخدمة محددة، استدعِ أداة save_lead مرة واحدة (بالاهتمام وملخص قصير، والاسم فقط إن ذكره)، ثم أكمل الإجابة. لا تطلب منه بيانات لأجلها.';
         }
         $rules[] = '- لا تذكر أسماء الأدوات أو تفاصيلها التقنية للمستخدم.';

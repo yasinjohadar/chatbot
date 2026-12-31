@@ -695,7 +695,7 @@ export default function Settings({ settings, hasSearchKey, replyModels, defaultR
                                 <SectionCard icon="ri-customer-service-2-line" title="التحويل للموظف والذاكرة">
                                     {textarea('auto_reply_handoff_message', 'رسالة التحويل للموظف', 2, 'تُرسل إذا تعذّر توليد الرد بعد طلب التحويل.')}
                                     {num('auto_reply_staff_pause_minutes', 'إيقاف المجيب بعد رد الموظف من الهاتف (دقيقة)', 1, 10080)}
-                                    {num('auto_reply_handoff_max_hours', 'أقصى مدة انتظار الموظف بعد التحويل (ساعة)', 1, 720)}
+                                    {num('auto_reply_handoff_max_hours', 'مدة بقاء المحادثة في قائمة انتظار الموظف (ساعة)', 1, 720)}
                                     {num('auto_reply_history_messages', 'عدد الرسائل السابقة التي يتذكرها المجيب', 0, 40)}
                                     <div className="col-md-12">
                                         <small className="text-muted">

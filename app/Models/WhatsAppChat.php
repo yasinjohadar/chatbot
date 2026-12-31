@@ -57,9 +57,19 @@ class WhatsAppChat extends Model
         return $chat;
     }
 
+    /**
+     * The bot is silent: staff answered, or it was paused by hand. A customer waiting for staff is not left
+     * in silence: the bot keeps answering until a staff member replies (see isAwaitingHuman).
+     */
     public function isBotPaused(): bool
     {
-        return $this->bot_paused_until !== null && $this->bot_paused_until->isFuture();
+        return $this->paused_reason !== self::PAUSE_HANDOFF && (bool) $this->bot_paused_until?->isFuture();
+    }
+
+    /** The customer asked for a person and nobody answered yet; bot_paused_until is how long they stay on the waiting list. */
+    public function isAwaitingHuman(): bool
+    {
+        return $this->handoff_requested_at !== null && (bool) $this->bot_paused_until?->isFuture();
     }
 
     public function pause(string $reason, \DateTimeInterface $until): void
@@ -87,7 +97,7 @@ class WhatsAppChat extends Model
         ]);
     }
 
-    /** Chats waiting for a human: handoff requested and still paused. */
+    /** Chats waiting for a human: handoff requested, nobody answered yet, waiting time not over. */
     public function scopeAwaitingHuman(Builder $query): Builder
     {
         return $query->whereNotNull('handoff_requested_at')->where('bot_paused_until', '>', now());

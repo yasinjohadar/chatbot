@@ -24,7 +24,7 @@ use Laravel\Ai\Messages\UserMessage;
  *
  * - Private chats: customer-service assistant (knowledge base, marketing facts, official sites, handoff).
  * - Groups: technical assistant, only when the bot is @mentioned or someone replies to one of its messages.
- * - The bot stays quiet while paused (staff typed on the phone, or a handoff is pending).
+ * - The bot stays quiet while paused (staff answered, or paused by hand); after a handoff it keeps answering until staff do.
  *
  * Messages are debounced per conversation (per chat, and per member in groups) before one reply is sent.
  */
@@ -237,8 +237,8 @@ class WhatsAppAutoReplyService
         $question = WhatsAppMessage::query()->with(['contact', 'chat'])->find($pending['message_id'] ?? 0);
         $chat = $question?->chat;
 
-        // Staff took over since the reply was written (a handoff pause is the bot's own: its message must still go out).
-        if (! $chat || ($chat->isBotPaused() && $chat->paused_reason !== WhatsAppChat::PAUSE_HANDOFF)) {
+        // Staff took over since the reply was written (waiting for staff after a handoff is not a pause).
+        if (! $chat || $chat->isBotPaused()) {
             Cache::forget(self::PENDING_PREFIX.$conversationKey);
 
             return;

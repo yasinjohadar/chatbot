@@ -10,8 +10,8 @@ use Laravel\Ai\Tools\Request;
 use Stringable;
 
 /**
- * Hands the private chat to a human: the bot goes quiet until a staff member replies
- * (then the normal staff pause applies) or the maximum handoff time passes.
+ * Hands the private chat to a human: it joins the staff's waiting list. The bot keeps answering other
+ * questions until a staff member replies (then the normal staff pause applies).
  */
 class RequestHumanHandoff implements Tool
 {
@@ -40,7 +40,7 @@ class RequestHumanHandoff implements Tool
         $this->activity->handoffRequested = true;
         $this->activity->record($this->name(), $reason);
 
-        // $chat is null in the dashboard "test reply" (no real conversation to pause).
+        // $chat is null in the dashboard "test reply" (no real conversation).
         if ($this->chat) {
             $this->chat->requestHandoff($reason, now()->addHours($this->maxHours));
             Log::channel('whatsapp')->info('AutoResponder: handoff requested', ['chat_id' => $this->chat->id, 'reason' => $reason]);
