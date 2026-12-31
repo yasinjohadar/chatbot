@@ -17,7 +17,7 @@ class DemoUserSeeder extends Seeder
 
     public function run(): void
     {
-        $demo = DemoLogin::account();
+        $demo = DemoLogin::credentials();
 
         if ($demo === null) {
             if (app()->isProduction()) {
