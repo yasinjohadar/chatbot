@@ -13,7 +13,10 @@ $panel = is_file($panelPath)
 $merged = array_replace_recursive($defaults, $panel);
 
 if (! empty($merged['providers'])) {
-    $merged['providers'] = AiPanelConfigService::decryptProviderKeys($merged['providers']);
+    $merged['providers'] = AiPanelConfigService::withDefaultKeys(
+        AiPanelConfigService::decryptProviderKeys($merged['providers']),
+        $defaults['providers'] ?? [],
+    );
 }
 
 return $merged;

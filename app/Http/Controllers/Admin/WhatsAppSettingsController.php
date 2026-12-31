@@ -178,7 +178,7 @@ class WhatsAppSettingsController extends Controller
             'auto_reply_chunk_max_chars' => 'nullable|integer|min:50|max:2000',
             'auto_reply_contact_cooldown' => 'nullable|integer|min:0|max:600',
             'auto_reply_debounce_seconds' => 'nullable|integer|min:1|max:120',
-            'auto_reply_test_phone' => 'nullable|string|max:50',
+            'auto_reply_test_phone' => ['nullable', 'string', 'max:100', 'regex:/^[\d\s+\-,;()]*$/'],
             'timeout' => 'nullable|integer|min:1|max:300',
             'delay_between_messages' => 'nullable|integer|min:1|max:60',
             'delay_between_broadcasts' => 'nullable|integer|min:1|max:60',

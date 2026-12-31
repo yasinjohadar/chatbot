@@ -15,8 +15,14 @@ class EvolutionApiClient
 
     public function __construct(string $baseUrl, string $apiKey)
     {
-        $this->baseUrl = rtrim(trim($baseUrl), '/');
+        $this->baseUrl = self::normalizeBaseUrl($baseUrl);
         $this->apiKey = $apiKey;
+    }
+
+    /** The API root. The address copied from the Evolution Manager page ends in /manager, which is only its web UI. */
+    public static function normalizeBaseUrl(string $url): string
+    {
+        return rtrim(preg_replace('#/manager(/.*)?$#i', '', trim($url)) ?? trim($url), '/');
     }
 
     public function getBaseUrl(): string
@@ -325,7 +331,19 @@ class EvolutionApiClient
         if ($response->successful()) {
             $json = $response->json();
 
-            return is_array($json) ? $json : ['raw' => $response->body()];
+            if (is_array($json)) {
+                return $json;
+            }
+
+            // A web page instead of the API (wrong address, proxy or login page): never report it as success.
+            if (str_starts_with(ltrim($response->body()), '<')) {
+                throw new EvolutionApiException(
+                    'العنوان المحفوظ لا يردّ كواجهة Evolution API بل كصفحة ويب. تأكد من Base URL في الإعدادات (عنوان السيرفر فقط، بدون /manager).',
+                    'Expected JSON but got HTML from '.$this->baseUrl.$path,
+                );
+            }
+
+            return ['raw' => $response->body()];
         }
 
         $status = $response->status();

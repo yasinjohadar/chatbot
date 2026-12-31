@@ -104,10 +104,22 @@ class AiPanelConfigService
         $merged = array_replace_recursive($defaults, $panel);
 
         if (! empty($merged['providers'])) {
-            $merged['providers'] = self::decryptProviderKeys($merged['providers']);
+            $merged['providers'] = self::withDefaultKeys(self::decryptProviderKeys($merged['providers']), $defaults['providers'] ?? []);
         }
 
         return $merged;
+    }
+
+    /** A key saved in the panel wins; without one, the environment variable (OPENAI_API_KEY, ...) is used. */
+    public static function withDefaultKeys(array $providers, array $defaults): array
+    {
+        foreach ($defaults as $slug => $config) {
+            if (blank($providers[$slug]['key'] ?? null) && filled($config['key'] ?? null)) {
+                $providers[$slug]['key'] = $config['key'];
+            }
+        }
+
+        return $providers;
     }
 
     /**
@@ -413,6 +425,14 @@ class AiPanelConfigService
             \Illuminate\Support\Facades\Artisan::call('queue:restart');
         } catch (\Throwable) {
             // non-fatal
+        }
+
+        // Knowledge added before the key existed (or with another embeddings model) becomes searchable.
+        // Delayed so the restarted workers read the new configuration.
+        try {
+            \App\Jobs\EmbedKnowledgeChunksJob::dispatch()->delay(now()->addMinute());
+        } catch (\Throwable) {
+            // non-fatal: the hourly schedule retries
         }
     }
 

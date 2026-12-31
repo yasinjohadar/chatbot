@@ -35,4 +35,9 @@ return [
         ],
     ],
 
+    // Reads uploaded PDF documents (poppler-utils in the Docker image).
+    'pdftotext' => [
+        'binary' => env('PDFTOTEXT_BINARY', 'pdftotext'),
+    ],
+
 ];

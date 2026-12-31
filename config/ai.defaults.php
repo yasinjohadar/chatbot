@@ -49,7 +49,7 @@ return [
     'providers' => [
         'anthropic' => [
             'driver' => 'anthropic',
-            'key' => null,
+            'key' => env('ANTHROPIC_API_KEY'),
             'url' => 'https://api.anthropic.com/v1',
         ],
         'azure' => [
@@ -84,12 +84,12 @@ return [
         ],
         'gemini' => [
             'driver' => 'gemini',
-            'key' => null,
+            'key' => env('GEMINI_API_KEY'),
             'url' => 'https://generativelanguage.googleapis.com/v1beta/',
         ],
         'groq' => [
             'driver' => 'groq',
-            'key' => null,
+            'key' => env('GROQ_API_KEY'),
         ],
         'jina' => [
             'driver' => 'jina',
@@ -106,12 +106,12 @@ return [
         ],
         'openai' => [
             'driver' => 'openai',
-            'key' => null,
+            'key' => env('OPENAI_API_KEY'),
             'url' => 'https://api.openai.com/v1',
         ],
         'openrouter' => [
             'driver' => 'openrouter',
-            'key' => null,
+            'key' => env('OPENROUTER_API_KEY'),
         ],
         'voyageai' => [
             'driver' => 'voyageai',

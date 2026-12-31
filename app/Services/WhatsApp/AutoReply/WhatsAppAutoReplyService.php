@@ -36,6 +36,25 @@ class WhatsAppAutoReplyService
 
     private const COOLDOWN_PREFIX = 'auto_reply_cooldown:';
 
+    /** A composed reply that is not completely sent yet: a retry continues it instead of asking the AI again. */
+    private const PENDING_PREFIX = 'auto_reply_pending:';
+
+    private const LOCK_PREFIX = 'auto_reply_lock:';
+
+    private const WELCOMED_PREFIX = 'auto_reply_welcomed:';
+
+    /** Buffered questions and unsent replies outlive every retry of the job. */
+    private const STATE_TTL_MINUTES = 30;
+
+    /** Above the job timeout, below the queue's retry_after: a killed worker never blocks its own retry. */
+    private const LOCK_SECONDS = 175;
+
+    /** After this long a job stops sending more parts and leaves the rest to a new job (job timeout: 170s). */
+    private const MAX_DELIVERY_SECONDS = 90;
+
+    /** Messages delivered later than this (WhatsApp re-sync, long outage) are stored but not answered. */
+    private const MAX_MESSAGE_AGE_MINUTES = 30;
+
     private const MEDIA_ONLY_REPLY = 'شكراً لرسالتك، أرسل سؤالك كتابةً من فضلك حتى نتمكن من مساعدتك.';
 
     private const UNSUPPORTED_FILE_REPLY = 'لا أستطيع قراءة هذا النوع من الملفات. أرسل الكود أو الخطأ كنص، أو الملف بصيغة PDF أو نصية (مثل .txt أو .php أو .log).';
@@ -63,14 +82,18 @@ class WhatsAppAutoReplyService
         $message->loadMissing(['contact', 'chat']);
         $settings = $this->settingsService->getAutoReplySettings();
 
+        if ($this->isTooOld($message)) {
+            Log::channel('whatsapp')->info('AutoReply: skipped — message is too old', ['message_id' => $message->id]);
+
+            return;
+        }
+
         if (! $this->passesInboundGate($message, $settings)) {
             return;
         }
 
         $key = self::conversationKey($message);
-        $buffer = Cache::get(self::BUFFER_PREFIX.$key, []);
-        $buffer[] = $message->id;
-        Cache::put(self::BUFFER_PREFIX.$key, array_values(array_unique($buffer)), now()->addMinutes(10));
+        $this->updateBuffer($key, fn (array $ids) => [...$ids, $message->id]);
 
         $debounce = max(1, (int) ($settings['auto_reply_debounce_seconds'] ?? 8));
         $runAt = now()->addSeconds($debounce);
@@ -89,7 +112,12 @@ class WhatsAppAutoReplyService
 
     public function secondsUntilAutoReplyReady(string $conversationKey): int
     {
-        return max(0, (int) Cache::get(self::RUN_AT_PREFIX.$conversationKey, 0) - time());
+        $readyAt = max(
+            (int) Cache::get(self::RUN_AT_PREFIX.$conversationKey, 0),
+            (int) Cache::get(self::COOLDOWN_PREFIX.$conversationKey, 0),
+        );
+
+        return max(0, $readyAt - now()->getTimestamp());
     }
 
     public function shouldDeferAutoReply(string $conversationKey): bool
@@ -99,16 +127,51 @@ class WhatsAppAutoReplyService
 
     /**
      * Answer the buffered messages of one conversation (called from the job).
+     *
+     * Messages leave the buffer only once their reply is composed (or deliberately skipped), and a composed
+     * reply is kept until every part is sent, so a failure, a timeout or the cooldown never loses a question.
+     *
+     * @return bool false = not now (cooldown, or another worker is answering this chat): try again later
      */
-    public function processConversation(string $conversationKey): void
+    public function processConversation(string $conversationKey): bool
+    {
+        if ($this->shouldDeferForCooldown($conversationKey)) {
+            return false;
+        }
+
+        $lock = Cache::lock(self::LOCK_PREFIX.$conversationKey, self::LOCK_SECONDS);
+        if (! $lock->get()) {
+            return false;
+        }
+
+        try {
+            $this->answer($conversationKey, now()->getTimestamp());
+        } finally {
+            $lock->release();
+        }
+
+        return true;
+    }
+
+    private function answer(string $conversationKey, int $startedAt): void
     {
         $settings = $this->settingsService->getAutoReplySettings();
-        $messageIds = Cache::pull(self::BUFFER_PREFIX.$conversationKey, []);
-        Cache::forget(self::RUN_AT_PREFIX.$conversationKey);
 
-        if ($messageIds === [] || Cache::has(self::COOLDOWN_PREFIX.$conversationKey)) {
+        // Finish a reply that was interrupted before looking at newer questions.
+        if (Cache::has(self::PENDING_PREFIX.$conversationKey)) {
+            $this->deliverPending($conversationKey, $settings, $startedAt);
+            if (Cache::get(self::BUFFER_PREFIX.$conversationKey, []) !== []) {
+                ProcessWhatsAppAutoReplyJob::dispatch($conversationKey)->delay(now()->addSeconds(max(1, $this->secondsUntilAutoReplyReady($conversationKey))));
+            }
+
             return;
         }
+
+        $messageIds = Cache::get(self::BUFFER_PREFIX.$conversationKey, []);
+        if ($messageIds === []) {
+            return;
+        }
+        $done = fn () => $this->updateBuffer($conversationKey, fn (array $ids) => array_diff($ids, $messageIds));
 
         $messages = WhatsAppMessage::query()->with(['contact', 'chat'])->whereIn('id', $messageIds)
             ->where('direction', WhatsAppMessage::DIRECTION_INBOUND)->orderBy('id')->get();
@@ -117,6 +180,8 @@ class WhatsAppAutoReplyService
 
         // Re-check: staff may have stepped in, or settings changed, during the debounce window.
         if (! $last || ! $chat || ! $this->passesInboundGate($last, $settings)) {
+            $done();
+
             return;
         }
 
@@ -133,6 +198,7 @@ class WhatsAppAutoReplyService
 
         // Private chats: welcome / menu may fully answer a greeting or "0".
         if (! $chat->is_group && $this->openConversation($chat, $messages, $settings, $instance)) {
+            $done();
             $this->startCooldown($conversationKey, $settings);
 
             return;
@@ -140,6 +206,8 @@ class WhatsAppAutoReplyService
 
         [$replyText, $run] = $this->composeReply($chat, $messages, $settings, $instance);
         if ($replyText === null) {
+            $done();
+
             return;
         }
 
@@ -149,19 +217,80 @@ class WhatsAppAutoReplyService
             (int) ($settings['auto_reply_max_chunks'] ?? 6),
             (int) ($settings['auto_reply_code_file_min_lines'] ?? 25),
         );
-        $typingMs = $this->humanizer->typingDelayMs((int) ($settings['auto_reply_typing_duration'] ?? 3));
 
-        foreach ($parts as $i => $part) {
-            $this->sender->typing($instance, $chat, $typingMs);
-            // In groups, only the first part quotes the question and mentions the asker.
-            $part->isDocument()
-                ? $this->sender->sendDocument($instance, $chat, (string) $part->fileName, $part->text, $last, $run?->id)
-                : $this->sender->sendText($instance, $chat, $part->text, $i === 0 ? $last : null, botRunId: $run?->id);
+        $this->savePending($conversationKey, [
+            'message_id' => $last->id,
+            'run_id' => $run?->id,
+            'instance' => $instance,
+            'parts' => array_map(fn (ReplyPart $part) => $part->toArray(), array_values($parts)),
+            'next' => 0,
+        ]);
+        $done();
+
+        $this->deliverPending($conversationKey, $settings, $startedAt);
+    }
+
+    /** Send the parts of the pending reply that are still missing; progress is saved after each one. */
+    private function deliverPending(string $conversationKey, array $settings, int $startedAt): void
+    {
+        $pending = Cache::get(self::PENDING_PREFIX.$conversationKey);
+        $question = WhatsAppMessage::query()->with(['contact', 'chat'])->find($pending['message_id'] ?? 0);
+        $chat = $question?->chat;
+
+        // Staff took over since the reply was written (a handoff pause is the bot's own: its message must still go out).
+        if (! $chat || ($chat->isBotPaused() && $chat->paused_reason !== WhatsAppChat::PAUSE_HANDOFF)) {
+            Cache::forget(self::PENDING_PREFIX.$conversationKey);
+
+            return;
         }
 
+        $typingMs = $this->humanizer->typingDelayMs((int) ($settings['auto_reply_typing_duration'] ?? 3));
+        $first = $pending['next'];
+        $total = count($pending['parts']);
+
+        for ($i = $first; $i < $total; $i++) {
+            if ($i > $first && now()->getTimestamp() - $startedAt >= self::MAX_DELIVERY_SECONDS) {
+                ProcessWhatsAppAutoReplyJob::dispatch($conversationKey)->delay(now()->addSecond());
+
+                return;
+            }
+
+            $part = ReplyPart::fromArray($pending['parts'][$i]);
+            $this->sender->typing($pending['instance'], $chat, $typingMs);
+            // In groups, only the first part quotes the question and mentions the asker.
+            $part->isDocument()
+                ? $this->sender->sendDocument($pending['instance'], $chat, (string) $part->fileName, $part->text, $question, $pending['run_id'])
+                : $this->sender->sendText($pending['instance'], $chat, $part->text, $i === 0 ? $question : null, botRunId: $pending['run_id']);
+
+            $pending['next'] = $i + 1;
+            $this->savePending($conversationKey, $pending);
+        }
+
+        Cache::forget(self::PENDING_PREFIX.$conversationKey);
         $this->startCooldown($conversationKey, $settings);
 
-        Log::channel('whatsapp')->info('AutoReply: sent', ['conversation' => $conversationKey, 'parts' => count($parts), 'group' => $chat->is_group]);
+        Log::channel('whatsapp')->info('AutoReply: sent', ['conversation' => $conversationKey, 'parts' => $total, 'group' => $chat->is_group]);
+    }
+
+    private function savePending(string $conversationKey, array $pending): void
+    {
+        Cache::put(self::PENDING_PREFIX.$conversationKey, $pending, now()->addMinutes(self::STATE_TTL_MINUTES));
+    }
+
+    /** Change the waiting message ids atomically: several workers may touch the same conversation. */
+    private function updateBuffer(string $conversationKey, callable $change): void
+    {
+        $key = self::BUFFER_PREFIX.$conversationKey;
+
+        Cache::lock($key.':lock', 10)->block(5, function () use ($key, $change) {
+            $ids = array_values(array_unique($change(Cache::get($key, []))));
+            $ids === [] ? Cache::forget($key) : Cache::put($key, $ids, now()->addMinutes(self::STATE_TTL_MINUTES));
+        });
+    }
+
+    private function shouldDeferForCooldown(string $conversationKey): bool
+    {
+        return (int) Cache::get(self::COOLDOWN_PREFIX.$conversationKey, 0) > now()->getTimestamp();
     }
 
     /** The handoff message; outside working hours it says when the team is back. */
@@ -181,7 +310,8 @@ class WhatsAppAutoReplyService
 
     private function startCooldown(string $conversationKey, array $settings): void
     {
-        Cache::put(self::COOLDOWN_PREFIX.$conversationKey, 1, now()->addSeconds(max(1, (int) ($settings['auto_reply_contact_cooldown'] ?? 45))));
+        $until = now()->addSeconds(max(1, (int) ($settings['auto_reply_contact_cooldown'] ?? 10)));
+        Cache::put(self::COOLDOWN_PREFIX.$conversationKey, $until->getTimestamp(), $until);
     }
 
     /**
@@ -202,7 +332,11 @@ class WhatsAppAutoReplyService
             return true;
         }
 
+        // A retry after a failure must not repeat the welcome.
+        $welcomedKey = self::WELCOMED_PREFIX.$chat->id;
+
         if (! ($settings['auto_reply_welcome_enabled'] ?? false)
+            || Cache::has($welcomedKey)
             || ! $this->opener->isNewConversation($chat, $messages, (int) ($settings['auto_reply_welcome_after_days'] ?? 30))) {
             return false;
         }
@@ -211,6 +345,7 @@ class WhatsAppAutoReplyService
         if ($welcome !== '') {
             $this->sender->typing($instance, $chat, $typingMs);
             $this->sender->sendText($instance, $chat, $welcome);
+            Cache::put($welcomedKey, true, now()->addMinutes(self::STATE_TTL_MINUTES));
         }
 
         return $this->opener->isOnlyGreeting($text);
@@ -333,6 +468,7 @@ class WhatsAppAutoReplyService
         return WhatsAppMessage::query()
             ->where('chat_id', $chat->id)
             ->where('id', '<', $current->first()->id)
+            ->where('status', '!=', WhatsAppMessage::STATUS_FAILED)
             ->whereNotNull('body')
             ->latest('id')
             ->limit($limit)
@@ -402,6 +538,9 @@ class WhatsAppAutoReplyService
         if (! $this->inboundBelongsToSupportInstance($message, $support)) {
             return $skip('not received on the support instance');
         }
+        if (! $this->allowedByTestPhone($message, (string) ($settings['auto_reply_test_phone'] ?? ''))) {
+            return $skip('test mode: only the test number is answered');
+        }
         if ($chat->isBotPaused()) {
             return $skip('bot paused for this chat ('.$chat->paused_reason.')');
         }
@@ -434,6 +573,27 @@ class WhatsAppAutoReplyService
 
         // Text, an image caption or a voice note — answered only when addressed to the bot (mention / reply).
         return $this->addressesBot($message, $support) ? true : $skip('group message not addressed to the bot');
+    }
+
+    /** With a test number set, the bot answers nobody else (private chats and groups). Several numbers: comma separated. */
+    private function allowedByTestPhone(WhatsAppMessage $message, string $testPhones): bool
+    {
+        $digits = fn (string $value) => ltrim(preg_replace('/\D+/', '', $value) ?? '', '0');
+        $allowed = array_filter(array_map($digits, preg_split('/[,;\n]+/', $testPhones) ?: []));
+
+        return $allowed === [] || in_array($digits(explode(':', explode('@', (string) $message->sender_jid)[0])[0]), $allowed, true);
+    }
+
+    private function isTooOld(WhatsAppMessage $message): bool
+    {
+        $sentAt = data_get($message->payload, 'provider_payload.messageTimestamp');
+        if (! is_numeric($sentAt) || $sentAt <= 0) {
+            return false;
+        }
+
+        $seconds = (int) ($sentAt > 100_000_000_000 ? $sentAt / 1000 : $sentAt);
+
+        return $seconds < now()->subMinutes(self::MAX_MESSAGE_AGE_MINUTES)->getTimestamp();
     }
 
     /** In a group: the bot is @mentioned, or the message replies to one of the bot's messages. */

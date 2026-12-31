@@ -406,6 +406,9 @@ export default function Settings({ settings, hasSearchKey, replyModels, defaultR
                                             onChange={(e) => setData('auto_reply_test_phone', e.target.value)}
                                             placeholder="+9665xxxxxxxx"
                                         />
+                                        <small className="text-muted">
+                                            للتجربة: ما دام هذا الحقل معبّأً يردّ البوت على هذا الرقم فقط (برمز الدولة، ويمكن فصل أكثر من رقم بفاصلة). اتركه فارغاً للرد على الجميع.
+                                        </small>
                                         {errors.auto_reply_test_phone && <div className="text-danger small mt-1">{errors.auto_reply_test_phone}</div>}
                                     </div>
                                 </SectionCard>

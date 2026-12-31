@@ -25,10 +25,11 @@ USER root
 #   bcmath  -> laravel/ai, spatie packages
 #   exif    -> image orientation
 #   ftp     -> league/flysystem-ftp (storage disks)
+# poppler-utils -> pdftotext, reads the PDF documents uploaded to the bot's knowledge base.
 # mariadb client (Debian "default-mysql-client") -> BackupService uses mysqldump / mysql via exec().
 RUN install-php-extensions gd intl bcmath exif ftp \
     && apt-get update \
-    && apt-get install -y --no-install-recommends default-mysql-client \
+    && apt-get install -y --no-install-recommends default-mysql-client poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 
 USER www-data

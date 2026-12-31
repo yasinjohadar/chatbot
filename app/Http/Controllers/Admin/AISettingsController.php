@@ -34,7 +34,7 @@ class AISettingsController extends Controller
             );
             $providers[] = [
                 'slug' => $slug,
-                'has_key' => ! empty($cfg['has_key']),
+                'has_key' => ! empty($cfg['has_key']) || filled($defaults['providers'][$slug]['key'] ?? null),
                 'has_url' => ! empty($defaults['providers'][$slug]['url']),
                 'url' => (string) ($cfg['url'] ?? $defaults['providers'][$slug]['url'] ?? ''),
             ];

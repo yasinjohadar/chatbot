@@ -24,6 +24,9 @@ class BotKnowledgeSource extends Model
 
     public const STATUS_FAILED = 'failed';
 
+    /** Shown as last_error on a ready source whose text is saved but not indexed for semantic search yet. */
+    public const NOTE_NOT_EMBEDDED = 'حُفظ المحتوى، لكن الفهرسة الذكية لم تكتمل (تحقق من مفتاح مزود الـ Embeddings). تُعاد المحاولة تلقائياً كل ساعة.';
+
     /** Which WhatsApp assistant may use this source. */
     public const AUDIENCE_CUSTOMER = 'customer';
 

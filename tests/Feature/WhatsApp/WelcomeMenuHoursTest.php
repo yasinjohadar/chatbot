@@ -38,7 +38,7 @@ function customerSays(string $id, string $text): void
 {
     Illuminate\Support\Facades\Cache::flush(); // clear the previous reply's cooldown
     $event = WhatsAppWebhookEvent::create(['event_id' => uniqid('evt', true), 'payload' => ['event' => 'messages.upsert', 'instance' => 'support', 'data' => [
-        'key' => ['remoteJid' => W_CUSTOMER, 'fromMe' => false, 'id' => $id], 'pushName' => 'Omar', 'message' => ['conversation' => $text], 'messageTimestamp' => time(),
+        'key' => ['remoteJid' => W_CUSTOMER, 'fromMe' => false, 'id' => $id], 'pushName' => 'Omar', 'message' => ['conversation' => $text], 'messageTimestamp' => now()->getTimestamp(),
     ]]]);
     (new ProcessWhatsAppWebhookEventJob($event))->handle(app(App\Services\WhatsApp\WebhookParser::class), app(WhatsAppAutoReplyService::class));
 

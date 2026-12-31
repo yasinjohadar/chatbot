@@ -75,12 +75,12 @@ export default function Create({ domains }: Props) {
                                 <div className="form-text">لموقع توثيق: ضع رابط الجذر. لصفحة واحدة: ضع رابط الصفحة مباشرة.</div>
                             </div>
                             <div className={cx('col-md-12', !isUpload && 'd-none')} id="file_field">
-                                <label className="form-label">الملف (txt / md / pdf)</label>
+                                <label className="form-label">الملف (docx / txt / md / pdf)</label>
                                 <input
                                     type="file"
                                     name="file"
                                     className={cx('form-control', errors.file && 'is-invalid')}
-                                    accept=".txt,.md,.pdf"
+                                    accept=".txt,.md,.pdf,.docx"
                                     onChange={(e) => setData('file', e.target.files?.[0] ?? null)}
                                 />
                                 {err('file')}

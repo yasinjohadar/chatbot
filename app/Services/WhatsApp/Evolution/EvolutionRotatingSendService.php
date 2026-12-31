@@ -8,6 +8,7 @@ use App\Services\WhatsApp\AutoResponder\SentMessageRegistry;
 use App\Services\WhatsApp\WhatsAppSettingsService;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Sleep;
 use Throwable;
 
 class EvolutionRotatingSendService
@@ -162,22 +163,7 @@ class EvolutionRotatingSendService
      */
     public function waitBeforeNextGlobalSend(): void
     {
-        $delaySeconds = $this->settingsService->calculateDelay();
-        if ($delaySeconds <= 0) {
-            return;
-        }
-
-        Cache::lock(self::GLOBAL_SEND_LOCK_KEY, 30)->block(15, function () use ($delaySeconds): void {
-            $lastSentAt = Cache::get(self::GLOBAL_SEND_CACHE_KEY);
-            if (is_numeric($lastSentAt)) {
-                $waitSeconds = $delaySeconds - (microtime(true) - (float) $lastSentAt);
-                if ($waitSeconds > 0) {
-                    usleep((int) round($waitSeconds * 1_000_000));
-                }
-            }
-
-            Cache::put(self::GLOBAL_SEND_CACHE_KEY, microtime(true), now()->addHours(2));
-        });
+        $this->waitForSlot(self::GLOBAL_SEND_CACHE_KEY, self::GLOBAL_SEND_LOCK_KEY);
     }
 
     /**
@@ -185,24 +171,31 @@ class EvolutionRotatingSendService
      */
     public function waitBeforeSend(string $instanceName): void
     {
+        $this->waitForSlot('evolution_instance_last_send:'.md5($instanceName), 'evolution_send_delay_lock:'.md5($instanceName));
+    }
+
+    /**
+     * Reserve the next free send time, then wait for it OUTSIDE the lock: parallel senders queue up
+     * one gap after another instead of timing out on the lock while someone else sleeps.
+     */
+    private function waitForSlot(string $cacheKey, string $lockKey): void
+    {
         $delaySeconds = $this->settingsService->calculateDelay();
         if ($delaySeconds <= 0) {
             return;
         }
 
-        $cacheKey = 'evolution_instance_last_send:'.md5($instanceName);
-        $lockKey = 'evolution_send_delay_lock:'.md5($instanceName);
+        $slot = Cache::lock($lockKey, 10)->block(10, function () use ($cacheKey, $delaySeconds): float {
+            $last = Cache::get($cacheKey);
+            $slot = is_numeric($last) ? max(microtime(true), (float) $last + $delaySeconds) : microtime(true);
+            Cache::put($cacheKey, $slot, now()->addHours(2));
 
-        Cache::lock($lockKey, 30)->block(15, function () use ($cacheKey, $delaySeconds): void {
-            $lastSentAt = Cache::get($cacheKey);
-            if (is_numeric($lastSentAt)) {
-                $waitSeconds = $delaySeconds - (microtime(true) - (float) $lastSentAt);
-                if ($waitSeconds > 0) {
-                    usleep((int) round($waitSeconds * 1_000_000));
-                }
-            }
-
-            Cache::put($cacheKey, microtime(true), now()->addHours(2));
+            return $slot;
         });
+
+        $waitSeconds = $slot - microtime(true);
+        if ($waitSeconds > 0) {
+            Sleep::for((int) round($waitSeconds * 1_000_000))->microseconds();
+        }
     }
 }

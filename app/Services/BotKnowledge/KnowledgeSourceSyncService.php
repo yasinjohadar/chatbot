@@ -2,9 +2,11 @@
 
 namespace App\Services\BotKnowledge;
 
+use App\Ai\Support\AiConfiguration;
 use App\Models\BotKnowledgeChunk;
 use App\Models\BotKnowledgePage;
 use App\Models\BotKnowledgeSource;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -17,6 +19,7 @@ class KnowledgeSourceSyncService
         private KnowledgeChunker $chunker,
         private EmbeddingService $embeddings,
         private BotKnowledgeDocumentProcessor $documentProcessor,
+        private DocumentTextExtractor $textExtractor,
     ) {}
 
     public function sync(BotKnowledgeSource $source): void
@@ -44,7 +47,7 @@ class KnowledgeSourceSyncService
                 'chunks_count' => $chunks,
                 'last_synced_at' => now(),
                 'next_sync_at' => now()->addHours(max(1, (int) $source->refresh_hours)),
-                'last_error' => null,
+                'last_error' => $source->chunks()->whereNull('embedding')->exists() ? BotKnowledgeSource::NOTE_NOT_EMBEDDED : null,
             ]);
         } catch (Throwable $e) {
             Log::error('Knowledge source sync failed', [
@@ -142,15 +145,14 @@ class KnowledgeSourceSyncService
                     $this->documentProcessor->process($document);
                     $document->refresh();
                 }
+                if ($document->status === \App\Models\BotKnowledgeDocument::STATUS_FAILED) {
+                    throw new \RuntimeException((string) $document->error);
+                }
                 $text = (string) $document->extracted_text;
                 $title = $document->title ?: $title;
             }
         } elseif ($filePath && Storage::disk('local')->exists($filePath)) {
-            $contents = Storage::disk('local')->get($filePath);
-            $ext = strtolower(pathinfo($filePath, PATHINFO_EXTENSION));
-            $text = in_array($ext, ['txt', 'md'], true)
-                ? trim($contents)
-                : trim(strip_tags($contents));
+            $text = $this->textExtractor->extract((string) Storage::disk('local')->get($filePath), pathinfo($filePath, PATHINFO_EXTENSION));
         }
 
         if (trim($text) === '') {
@@ -212,9 +214,11 @@ class KnowledgeSourceSyncService
      */
     protected function replaceSourceContent(BotKnowledgeSource $source, array $pagesData): void
     {
-        // Wipe previous pages/chunks for this source
-        $source->chunks()->delete();
-        $source->pages()->delete();
+        // Prepare everything first (embedding is slow), then swap at once: the bot keeps
+        // answering from the old content during a refresh, and keeps it if the refresh fails.
+        $model = AiConfiguration::embeddingsModel();
+        $embeddingsDown = false;
+        $pages = [];
 
         foreach ($pagesData as $data) {
             $text = trim((string) ($data['text'] ?? ''));
@@ -222,29 +226,40 @@ class KnowledgeSourceSyncService
                 continue;
             }
 
-            $page = BotKnowledgePage::create([
-                'bot_knowledge_source_id' => $source->id,
+            $chunks = [];
+            foreach ($this->chunker->chunk($text) as $index => $chunkText) {
+                // After one failure do not wait for every other chunk to fail too: EmbedKnowledgeChunksJob completes them.
+                $embedding = $embeddingsDown ? null : $this->embeddings->embed($chunkText);
+                $embeddingsDown = $embedding === null;
+
+                $chunks[] = [
+                    'chunk_index' => $index,
+                    'content' => $chunkText,
+                    'embedding' => $embedding,
+                    'embedding_model' => $embedding !== null ? $model : null,
+                    'token_estimate' => (int) ceil(mb_strlen($chunkText) / 4),
+                ];
+            }
+
+            $pages[] = [[
                 'url' => $data['url'] ?? null,
                 'title' => $data['title'] ?? null,
                 'content' => $text,
                 'content_hash' => hash('sha256', $text),
                 'status' => BotKnowledgePage::STATUS_READY,
-            ]);
-
-            $chunks = $this->chunker->chunk($text);
-            foreach ($chunks as $index => $chunkText) {
-                $embedding = $this->embeddings->embed($chunkText);
-
-                BotKnowledgeChunk::create([
-                    'bot_knowledge_source_id' => $source->id,
-                    'bot_knowledge_page_id' => $page->id,
-                    'chunk_index' => $index,
-                    'content' => $chunkText,
-                    'embedding' => $embedding,
-                    'embedding_model' => $embedding !== null ? \App\Ai\Support\AiConfiguration::embeddingsModel() : null,
-                    'token_estimate' => (int) ceil(mb_strlen($chunkText) / 4),
-                ]);
-            }
+            ], $chunks];
         }
+
+        DB::transaction(function () use ($source, $pages) {
+            $source->chunks()->delete();
+            $source->pages()->delete();
+
+            foreach ($pages as [$attributes, $chunks]) {
+                $page = BotKnowledgePage::create(['bot_knowledge_source_id' => $source->id, ...$attributes]);
+                foreach ($chunks as $chunk) {
+                    BotKnowledgeChunk::create(['bot_knowledge_source_id' => $source->id, 'bot_knowledge_page_id' => $page->id, ...$chunk]);
+                }
+            }
+        });
     }
 }

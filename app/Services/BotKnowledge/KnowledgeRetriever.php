@@ -61,17 +61,20 @@ class KnowledgeRetriever
                 $best = array_slice($best, 0, $limit, true);
             });
 
-        if ($best === []) {
-            return collect();
+        $found = collect();
+        if ($best !== []) {
+            $chunks = BotKnowledgeChunk::query()
+                ->with(['page:id,title,url', 'source:id,name'])
+                ->whereIn('id', array_keys($best))
+                ->get()
+                ->keyBy('id');
+            $found = collect(array_keys($best))->map(fn ($id) => $chunks->get($id))->filter()->values();
         }
 
-        $chunks = BotKnowledgeChunk::query()
-            ->with(['page:id,title,url', 'source:id,name'])
-            ->whereIn('id', array_keys($best))
-            ->get()
-            ->keyBy('id');
-
-        return collect(array_keys($best))->map(fn ($id) => $chunks->get($id))->filter()->values();
+        // Content saved but not embedded yet is still findable by its words.
+        return $found->count() < $limit
+            ? $found->concat($this->keywordFallback($question, $limit - $found->count(), $audience, onlyNotEmbedded: true))
+            : $found;
     }
 
     /**
@@ -104,22 +107,23 @@ class KnowledgeRetriever
         return implode("\n\n", $lines);
     }
 
-    /** Chunks from active, synced sources visible to the given audience. */
+    /** Chunks from active sources visible to the given audience (a source being refreshed keeps its last content). */
     protected function eligibleChunks(?string $audience): Builder
     {
         return BotKnowledgeChunk::query()->whereHas('source', function ($q) use ($audience) {
-            $q->active()->where('sync_status', BotKnowledgeSource::STATUS_READY);
+            $q->active();
             if ($audience !== null) {
                 $q->whereIn('audience', [$audience, BotKnowledgeSource::AUDIENCE_BOTH]);
             }
         });
     }
 
-    protected function keywordFallback(string $question, int $limit, ?string $audience): Collection
+    protected function keywordFallback(string $question, int $limit, ?string $audience, bool $onlyNotEmbedded = false): Collection
     {
-        $terms = collect(preg_split('/\s+/u', mb_strtolower($question)) ?: [])
+        $terms = collect(preg_split('/[\s\p{P}]+/u', mb_strtolower($question)) ?: [])
             ->filter(fn ($t) => mb_strlen($t) >= 3)
-            ->take(5)
+            ->unique()
+            ->take(8)
             ->values();
 
         if ($terms->isEmpty()) {
@@ -127,14 +131,19 @@ class KnowledgeRetriever
         }
 
         return $this->eligibleChunks($audience)
+            ->when($onlyNotEmbedded, fn ($q) => $q->whereNull('embedding'))
             ->with(['page:id,title,url', 'source:id,name'])
             ->where(function ($q) use ($terms) {
                 foreach ($terms as $term) {
-                    $q->orWhere('content', 'like', '%'.$term.'%');
+                    $q->orWhere('content', 'like', '%'.addcslashes($term, '%_\\').'%');
                 }
             })
             ->latest('id')
-            ->limit($limit)
-            ->get();
+            ->limit(200)
+            ->get()
+            // Most matching words first.
+            ->sortByDesc(fn (BotKnowledgeChunk $c) => $terms->filter(fn ($t) => mb_stripos((string) $c->content, $t) !== false)->count())
+            ->take($limit)
+            ->values();
     }
 }

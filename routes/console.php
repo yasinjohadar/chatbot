@@ -23,6 +23,10 @@ Schedule::command('bot-knowledge:sync-due')
     ->hourly()
     ->withoutOverlapping();
 
+// Index knowledge that has no embedding yet (added before the AI key, or during an outage).
+Schedule::job(new \App\Jobs\EmbedKnowledgeChunksJob)
+    ->hourlyAt(20);
+
 // One follow-up to new WhatsApp leads that went quiet (only when enabled in the settings).
 Schedule::command('whatsapp:send-lead-followups')
     ->everyFifteenMinutes()

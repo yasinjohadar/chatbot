@@ -26,6 +26,12 @@ final class ReplyPart
         return new self(self::DOCUMENT, $content, $fileName);
     }
 
+    /** @param  array{type: string, text: string, file_name?: string}  $data  from toArray() */
+    public static function fromArray(array $data): self
+    {
+        return new self($data['type'], $data['text'], $data['file_name'] ?? null);
+    }
+
     public function isDocument(): bool
     {
         return $this->type === self::DOCUMENT;

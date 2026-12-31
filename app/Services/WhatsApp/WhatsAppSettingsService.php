@@ -4,6 +4,7 @@ namespace App\Services\WhatsApp;
 
 use App\Models\SystemSetting;
 use App\Services\WhatsApp\AutoReply\BusinessHours;
+use App\Services\WhatsApp\Evolution\EvolutionApiClient;
 use Exception;
 use Illuminate\Support\Facades\Crypt;
 
@@ -35,7 +36,7 @@ class WhatsAppSettingsService
             'auto_reply_typing_duration' => (int) ($settings['auto_reply_typing_duration'] ?? 3),
             'auto_reply_max_chunks' => (int) ($settings['auto_reply_max_chunks'] ?? 6),
             'auto_reply_chunk_max_chars' => (int) ($settings['auto_reply_chunk_max_chars'] ?? 1500),
-            'auto_reply_contact_cooldown' => (int) ($settings['auto_reply_contact_cooldown'] ?? 45),
+            'auto_reply_contact_cooldown' => (int) ($settings['auto_reply_contact_cooldown'] ?? 10),
             'auto_reply_debounce_seconds' => (int) ($settings['auto_reply_debounce_seconds'] ?? 8),
             'auto_reply_test_phone' => $settings['auto_reply_test_phone'] ?? '',
             ...$this->autoResponderSettings($settings),
@@ -46,7 +47,7 @@ class WhatsAppSettingsService
             'random_delay_enabled' => filter_var($settings['random_delay_enabled'] ?? true, FILTER_VALIDATE_BOOLEAN),
             'min_delay' => (int) ($settings['min_delay'] ?? 2),
             'max_delay' => (int) ($settings['max_delay'] ?? 5),
-            'evolution_base_url' => $this->normalizeServiceUrl($settings['evolution_base_url'] ?? ''),
+            'evolution_base_url' => EvolutionApiClient::normalizeBaseUrl($this->normalizeServiceUrl($settings['evolution_base_url'] ?? '')),
             'evolution_api_key' => $this->decryptIfEncrypted($settings['evolution_api_key'] ?? ''),
             'evolution_instance_name' => $settings['evolution_instance_name'] ?? '',
             'evolution_rotation_enabled' => filter_var($settings['evolution_rotation_enabled'] ?? true, FILTER_VALIDATE_BOOLEAN),
@@ -153,7 +154,7 @@ class WhatsAppSettingsService
             }
 
             if ($key === 'evolution_base_url' && is_string($value)) {
-                $value = $this->normalizeServiceUrl($value);
+                $value = EvolutionApiClient::normalizeBaseUrl($this->normalizeServiceUrl($value));
             }
 
             if ($key === 'evolution_webhook_base_url' && is_string($value)) {
@@ -186,7 +187,7 @@ class WhatsAppSettingsService
             'auto_reply_typing_duration' => '3',
             'auto_reply_max_chunks' => '6',
             'auto_reply_chunk_max_chars' => '1500',
-            'auto_reply_contact_cooldown' => '45',
+            'auto_reply_contact_cooldown' => '10',
             'auto_reply_debounce_seconds' => '8',
             'auto_reply_test_phone' => '',
             'timeout' => 30,

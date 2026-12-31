@@ -3,8 +3,11 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Jobs\SyncKnowledgeSourceJob;
 use App\Models\BotKnowledgeDocument;
+use App\Models\BotKnowledgeSource;
 use App\Services\BotKnowledge\BotKnowledgeDocumentProcessor;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
@@ -39,7 +42,7 @@ class BotKnowledgeDocumentController extends Controller
     {
         $validated = $request->validate([
             'title' => 'required|string|max:255',
-            'file' => 'required|file|mimes:txt,md,pdf|max:10240',
+            'file' => 'required|file|mimes:txt,md,pdf,docx|max:10240',
         ]);
 
         $file = $request->file('file');
@@ -53,20 +56,12 @@ class BotKnowledgeDocumentController extends Controller
         ]);
 
         $this->processor->process($document);
+        if (! $document->isProcessed()) {
+            return redirect()->route('admin.bot-knowledge.documents.index')->with('error', 'رُفع المستند، لكن تعذّرت قراءته: '.$document->error);
+        }
 
         // Also index into RAG sources/chunks for retrieval
-        $source = \App\Models\BotKnowledgeSource::create([
-            'name' => $validated['title'],
-            'type' => \App\Models\BotKnowledgeSource::TYPE_UPLOAD,
-            'source_uri' => $path,
-            'is_active' => true,
-            'sync_status' => \App\Models\BotKnowledgeSource::STATUS_PENDING,
-            'meta' => [
-                'document_id' => $document->id,
-                'file_path' => $path,
-            ],
-        ]);
-        \App\Jobs\SyncKnowledgeSourceJob::dispatch($source->id);
+        SyncKnowledgeSourceJob::dispatch($this->createSource($document)->id);
 
         return redirect()->route('admin.bot-knowledge.documents.index')
             ->with('success', 'تم رفع المستند ومعالجته وفهرسته في مصادر المعرفة.');
@@ -74,6 +69,12 @@ class BotKnowledgeDocumentController extends Controller
 
     public function destroy(BotKnowledgeDocument $document)
     {
+        // The bot must stop answering from a deleted document.
+        foreach ($this->sourcesOf($document)->get() as $source) {
+            $source->chunks()->delete();
+            $source->pages()->delete();
+            $source->delete();
+        }
         \Illuminate\Support\Facades\Storage::disk('local')->delete($document->file_path);
         $document->delete();
 
@@ -84,7 +85,34 @@ class BotKnowledgeDocumentController extends Controller
     public function reprocess(BotKnowledgeDocument $document)
     {
         $this->processor->process($document);
+        if (! $document->isProcessed()) {
+            return back()->with('error', 'تعذّرت قراءة المستند: '.$document->error);
+        }
 
-        return back()->with('success', 'أُعيدت معالجة المستند.');
+        $sources = $this->sourcesOf($document)->get();
+        if ($sources->isEmpty()) {
+            // Uploaded when the file could not be read: index it now.
+            $sources = collect([$this->createSource($document)]);
+        }
+        $sources->each(fn (BotKnowledgeSource $source) => SyncKnowledgeSourceJob::dispatch($source->id));
+
+        return back()->with('success', 'أُعيدت معالجة المستند وفهرسته.');
+    }
+
+    private function sourcesOf(BotKnowledgeDocument $document): Builder
+    {
+        return BotKnowledgeSource::query()->where('type', BotKnowledgeSource::TYPE_UPLOAD)->where('meta->document_id', $document->id);
+    }
+
+    private function createSource(BotKnowledgeDocument $document): BotKnowledgeSource
+    {
+        return BotKnowledgeSource::create([
+            'name' => $document->title,
+            'type' => BotKnowledgeSource::TYPE_UPLOAD,
+            'source_uri' => $document->file_path,
+            'is_active' => true,
+            'sync_status' => BotKnowledgeSource::STATUS_PENDING,
+            'meta' => ['document_id' => $document->id, 'file_path' => $document->file_path],
+        ]);
     }
 }

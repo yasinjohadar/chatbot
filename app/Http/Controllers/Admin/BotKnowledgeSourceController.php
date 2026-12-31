@@ -63,12 +63,12 @@ class BotKnowledgeSourceController extends Controller
             'max_pages' => 'nullable|integer|min:1|max:200',
             'refresh_hours' => 'nullable|integer|min:1|max:8760',
             'is_active' => 'nullable|boolean',
-            'file' => 'nullable|file|mimes:txt,md,pdf|max:10240',
+            'file' => 'nullable|file|mimes:txt,md,pdf,docx|max:10240',
             'sync_now' => 'nullable|boolean',
         ]);
 
         if ($validated['type'] === BotKnowledgeSource::TYPE_UPLOAD) {
-            $request->validate(['file' => 'required|file|mimes:txt,md,pdf|max:10240']);
+            $request->validate(['file' => 'required|file|mimes:txt,md,pdf,docx|max:10240']);
         } else {
             $request->validate(['source_uri' => 'required|url|max:2048']);
         }

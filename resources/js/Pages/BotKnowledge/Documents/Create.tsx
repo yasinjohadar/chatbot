@@ -32,7 +32,7 @@ export default function Create() {
                     <div className="card custom-card form-card">
                         <div className="card-body">
                             <div className="alert alert-info">
-                                الصيغ المدعومة: <strong>.txt</strong> و <strong>.md</strong> (أفضل نتيجة)، و <strong>.pdf</strong> (استخراج مبدئي — قد لا يعمل مع كل ملفات PDF).
+                                الصيغ المدعومة: <strong>.docx</strong> و <strong>.txt</strong> و <strong>.md</strong> (أفضل نتيجة)، و <strong>.pdf</strong> النصي (ملفات الصور الممسوحة ضوئياً لا تُقرأ).
                                 الحد الأقصى لحجم الملف 10 ميجابايت.
                             </div>
                             <form onSubmit={submit}>
@@ -47,7 +47,7 @@ export default function Create() {
                                         className={cx('form-control', form.errors.file && 'is-invalid')}
                                         id="file"
                                         name="file"
-                                        accept=".txt,.md,.pdf"
+                                        accept=".txt,.md,.pdf,.docx"
                                         required
                                         onChange={(e) => form.setData('file', e.target.files?.[0] ?? null)}
                                     />
