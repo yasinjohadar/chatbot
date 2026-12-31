@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\WhatsAppChat;
+use App\Models\WhatsAppLead;
 use App\Models\WhatsAppMessage;
 use App\Services\WhatsApp\AutoReply\WhatsAppAutoReplyService;
 use App\Services\WhatsApp\AutoResponder\AutoResponderSender;
@@ -38,7 +39,7 @@ class WhatsAppChatController extends Controller
                     'id' => $chat->id,
                     'title' => $chat->title ?: $chat->chat_jid,
                     'chat_jid' => $chat->chat_jid,
-                    'phone' => $chat->is_group ? null : preg_replace('/\D/', '', explode('@', $chat->chat_jid)[0]),
+                    'phone' => $chat->is_group ? null : WhatsAppLead::phoneFromJid($chat->chat_jid),
                     'is_group' => $chat->is_group,
                     'paused' => $chat->isBotPaused(),
                     'paused_reason' => $chat->isBotPaused() ? $chat->paused_reason : null,
@@ -104,7 +105,7 @@ class WhatsAppChatController extends Controller
                 'id' => $selected->id,
                 'title' => $selected->title ?: $this->jidLabel($selected->chat_jid),
                 'chat_jid' => $selected->chat_jid,
-                'phone' => $selected->is_group ? null : preg_replace('/\D/', '', explode('@', $selected->chat_jid)[0]),
+                'phone' => $selected->is_group ? null : WhatsAppLead::phoneFromJid($selected->chat_jid),
                 'is_group' => $selected->is_group,
                 'paused' => $selected->isBotPaused(),
                 'paused_reason' => $selected->isBotPaused() ? $selected->paused_reason : null,

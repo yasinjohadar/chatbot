@@ -9,6 +9,7 @@ use App\Models\WhatsAppMessage;
 use App\Models\WhatsAppWebhookEvent;
 use App\Services\WhatsApp\AutoReply\WhatsAppAutoReplyService;
 use App\Services\WhatsApp\AutoResponder\BotIdentity;
+use App\Services\WhatsApp\AutoResponder\ContactIdentity;
 use App\Services\WhatsApp\AutoResponder\ReplyRatingService;
 use App\Services\WhatsApp\AutoResponder\SentMessageRegistry;
 use App\Services\WhatsApp\WebhookParser;
@@ -41,10 +42,16 @@ class ProcessWhatsAppWebhookEventJob implements ShouldQueue
     {
         try {
             $payload = $this->webhookEvent->payload;
+            $identity = app(ContactIdentity::class);
+            $identity->learnFromPayload((array) $payload);
             $parsed = $parser->parse($payload);
 
             // Process inbound messages
             foreach ($parsed['messages'] as $messageDTO) {
+                if (! $messageDTO->isGroup) {
+                    $messageDTO->from = $identity->resolve($messageDTO->from);
+                    $messageDTO->chatJid = $identity->resolve($messageDTO->chatJid);
+                }
                 $this->processInboundMessage($messageDTO, $autoReplyService);
             }
 
@@ -204,6 +211,7 @@ class ProcessWhatsAppWebhookEventJob implements ShouldQueue
         );
 
         if ($message->wasRecentlyCreated) {
+            app(ContactIdentity::class)->learnFromEarlierReceipt($instanceName, $dto->messageId);
             DetectStaffInterventionJob::dispatch($message->id)->delay(now()->addSeconds(DetectStaffInterventionJob::GRACE_SECONDS));
         }
     }
@@ -237,6 +245,12 @@ class ProcessWhatsAppWebhookEventJob implements ShouldQueue
         ];
 
         $newStatus = $statusMap[strtolower($statusDTO->status)] ?? WhatsAppMessage::STATUS_SENT;
+
+        // Receipts can arrive out of order: never go back from "read" to "delivered".
+        $rank = [WhatsAppMessage::STATUS_SENT => 1, WhatsAppMessage::STATUS_FAILED => 2, WhatsAppMessage::STATUS_DELIVERED => 3, WhatsAppMessage::STATUS_READ => 4];
+        if (($rank[$newStatus] ?? 0) < ($rank[$message->status] ?? 0)) {
+            return;
+        }
 
         // Update message status
         $updateData = ['status' => $newStatus];

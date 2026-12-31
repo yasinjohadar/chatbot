@@ -1,10 +1,13 @@
 <?php
 
 use App\Ai\Agents\WhatsAppAssistant;
+use App\Jobs\DetectStaffInterventionJob;
 use App\Jobs\ProcessWhatsAppAutoReplyJob;
 use App\Jobs\ProcessWhatsAppWebhookEventJob;
 use App\Models\EvolutionInstance;
 use App\Models\SystemSetting;
+use App\Models\WhatsAppChat;
+use App\Models\WhatsAppLead;
 use App\Models\WhatsAppMessage;
 use App\Models\WhatsAppWebhookEvent;
 use App\Services\WhatsApp\AutoReply\WhatsAppAutoReplyService;
@@ -15,6 +18,7 @@ use App\Services\WhatsApp\WebhookParser;
 use App\Services\WhatsApp\WhatsAppSettingsService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Sleep;
@@ -218,6 +222,81 @@ it('recognises a customer by phone wherever WhatsApp puts the hidden id', functi
     'hidden id in remoteJidAlt' => [['remoteJid' => '963944444444@s.whatsapp.net', 'remoteJidAlt' => '123456789012345@lid', 'addressingMode' => 'pn']],
     'hidden id in remoteJid' => [['remoteJid' => '123456789012345@lid', 'remoteJidAlt' => '963944444444@s.whatsapp.net', 'addressingMode' => 'lid']],
 ]);
+
+describe('a customer hidden behind a WhatsApp id (LID)', function () {
+    beforeEach(function () {
+        $this->lid = '77001122334455@lid';
+        $this->phone = '905510000000@s.whatsapp.net';
+        $this->webhook = function (string $event, array $data) {
+            $record = WhatsAppWebhookEvent::create(['event_id' => uniqid('e', true), 'payload' => ['event' => $event, 'instance' => 'support', 'data' => $data]]);
+            (new ProcessWhatsAppWebhookEventJob($record))->handle(app(WebhookParser::class), app(WhatsAppAutoReplyService::class));
+        };
+        $this->staffWrites = fn (string $id) => ($this->webhook)('messages.upsert', [
+            'key' => ['remoteJid' => $this->phone, 'fromMe' => true, 'id' => $id],
+            'message' => ['conversation' => 'أهلاً'], 'messageTimestamp' => now()->getTimestamp(),
+        ]);
+        // The flat shape Evolution 2.3.7 sends.
+        $this->receipt = fn (string $id, string $status = 'DELIVERY_ACK') => ($this->webhook)('messages.update', [
+            'keyId' => $id, 'remoteJid' => $this->lid, 'fromMe' => true, 'status' => $status, 'messageId' => 'evolution-row-id',
+        ]);
+    });
+
+    it('joins the two chats and stops the bot when staff answer from the phone', function (bool $receiptFirst) {
+        WhatsAppAssistant::fake(['جواب']);
+        customerWrites('H1', 'سؤال؟', from: $this->lid);
+
+        if ($receiptFirst) {
+            ($this->receipt)('ST1');
+            ($this->staffWrites)('ST1');
+        } else {
+            ($this->staffWrites)('ST1');
+            ($this->receipt)('ST1');
+        }
+        app()->call([new DetectStaffInterventionJob(WhatsAppMessage::firstWhere('meta_message_id', 'ST1')->id), 'handle']);
+
+        $chat = WhatsAppChat::sole();
+        expect($chat->chat_jid)->toBe($this->phone)
+            ->and($chat->title)->toBe('Omar')
+            ->and($chat->isBotPaused())->toBeTrue()
+            ->and($chat->messages()->count())->toBe(2);
+
+        // The next hidden message lands in the same, paused chat.
+        $key = customerWrites('H2', 'سؤال آخر؟', from: $this->lid);
+        $this->travel(1)->minutes();
+        answerNow($key);
+        expect($key)->toBe((string) $chat->id)
+            ->and(deliveredReplies())->not->toContain('جواب');
+    })->with(['message first' => false, 'receipt first' => true]);
+
+    it('keeps the lead and the handoff of the hidden chat', function () {
+        customerWrites('H3', 'سؤال؟', from: $this->lid);
+        $hidden = WhatsAppChat::sole();
+        $hidden->requestHandoff('طلب موظفاً', now()->addHours(5));
+        WhatsAppLead::create(['chat_id' => $hidden->id, 'interest' => 'دورة']);
+
+        ($this->staffWrites)('ST3');
+        ($this->receipt)('ST3');
+
+        $chat = WhatsAppChat::sole();
+        expect($chat->handoff_reason)->toBe('طلب موظفاً')
+            ->and(WhatsAppLead::sole()->only(['chat_id', 'phone', 'interest']))->toBe(['chat_id' => $chat->id, 'phone' => '905510000000', 'interest' => 'دورة']);
+    });
+
+    it('never links a customer to the bot number', function () {
+        ($this->webhook)('messages.upsert', [
+            'key' => ['remoteJid' => $this->lid, 'remoteJidAlt' => '963900000000@s.whatsapp.net', 'fromMe' => false, 'id' => 'H5'],
+            'message' => ['conversation' => 'x'], 'messageTimestamp' => now()->getTimestamp(),
+        ]);
+        expect(DB::table('whatsapp_lids')->count())->toBe(0);
+    });
+
+    it('updates delivery ticks and never goes back from read to delivered', function () {
+        ($this->staffWrites)('ST6');
+        ($this->receipt)('ST6', 'READ');
+        ($this->receipt)('ST6', 'DELIVERY_ACK');
+        expect(WhatsAppMessage::firstWhere('meta_message_id', 'ST6')->status)->toBe('read');
+    });
+});
 
 it('queues parallel sends one gap after another instead of failing on the lock', function () {
     Sleep::fake();

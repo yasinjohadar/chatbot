@@ -53,7 +53,7 @@ export default function Chats({ chats, filters, stats }: Props) {
                     <div>
                         <span className="fw-bold d-block">{c.title}</span>
                         <span className="text-muted fs-11" dir="ltr">
-                            {c.is_group ? <><i className="ri-group-line me-1" />مجموعة</> : c.phone}
+                            {c.is_group ? <><i className="ri-group-line me-1" />مجموعة</> : c.phone ?? 'رقم مخفي'}
                         </span>
                     </div>
                 </div>

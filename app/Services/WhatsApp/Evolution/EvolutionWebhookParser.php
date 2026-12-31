@@ -275,7 +275,8 @@ class EvolutionWebhookParser
             }
 
             $key = $record['key'] ?? [];
-            $messageId = (string) ($key['id'] ?? $record['id'] ?? '');
+            // Evolution 2.x status updates are flat: keyId is the WhatsApp message id.
+            $messageId = (string) ($key['id'] ?? $record['keyId'] ?? $record['id'] ?? '');
             $status = strtolower((string) (
                 data_get($record, 'update.status')
                 ?? data_get($record, 'status')
@@ -299,7 +300,7 @@ class EvolutionWebhookParser
                 messageId: $messageId,
                 status: $normalized,
                 timestamp: (int) ($record['timestamp'] ?? time()),
-                recipientId: (string) ($key['remoteJid'] ?? 'unknown'),
+                recipientId: (string) ($key['remoteJid'] ?? $record['remoteJid'] ?? 'unknown'),
                 conversation: null,
                 pricing: null
             );
