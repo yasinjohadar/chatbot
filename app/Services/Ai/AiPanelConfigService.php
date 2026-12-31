@@ -2,54 +2,75 @@
 
 namespace App\Services\Ai;
 
-use Illuminate\Support\Arr;
+use App\Models\SystemSetting;
 use Illuminate\Support\Facades\Crypt;
-use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
 
 class AiPanelConfigService
 {
     public const ENCRYPTED_PREFIX = 'enc:';
 
-    public function panelPath(): string
-    {
-        return self::panelFilePath();
-    }
+    /** Where the panel lives in system_settings: the admin's AI keys (encrypted), models and defaults. */
+    private const SETTING_KEY = 'panel';
 
-    /**
-     * Admin-managed AI config (keys, models) lives under storage/ so it is shared by the
-     * web, Horizon and scheduler containers and survives redeploys (persistent volume).
-     * A legacy config/ai-panel.php is copied over once so existing installs keep their keys.
-     */
-    public static function panelFilePath(): string
-    {
-        $path = storage_path('app/ai-panel.php');
-
-        if (! is_file($path)) {
-            $legacy = config_path('ai-panel.php');
-            if (is_file($legacy)) {
-                @mkdir(dirname($path), 0775, true);
-                @copy($legacy, $path);
-            }
-        }
-
-        return $path;
-    }
+    private const SETTING_GROUP = 'ai_panel';
 
     public function panelExists(): bool
     {
-        return is_file($this->panelPath());
+        return $this->storedPanel() !== null;
     }
 
     public function readPanel(): array
     {
-        if (! $this->panelExists()) {
-            return [];
+        return $this->storedPanel() ?? [];
+    }
+
+    private function storedPanel(): ?array
+    {
+        $json = SystemSetting::byKey(self::SETTING_KEY)->ofGroup(self::SETTING_GROUP)->value('value');
+        $panel = $json === null ? null : json_decode((string) $json, true);
+
+        return is_array($panel) ? $panel : null;
+    }
+
+    private function storePanel(array $panel): void
+    {
+        if (isset($panel['registry']) && is_array($panel['registry'])) {
+            $panel['registry'] = array_values($panel['registry']);
         }
 
-        $panel = require $this->panelPath();
+        SystemSetting::set(
+            self::SETTING_KEY,
+            json_encode($panel, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR),
+            'json',
+            self::SETTING_GROUP,
+        );
+    }
 
-        return is_array($panel) ? $panel : [];
+    /**
+     * Moves the panel of older versions (a PHP file) into the database. Never replaces a panel that is
+     * already there. The first file that exists wins; the files are left in place and no longer read.
+     *
+     * @param  list<string>  $paths
+     */
+    public function importLegacyFile(array $paths): bool
+    {
+        if ($this->panelExists()) {
+            return false;
+        }
+
+        foreach ($paths as $path) {
+            $panel = is_file($path) ? require $path : null;
+            if (is_array($panel)) {
+                // Also encrypts a key that was written into the file by hand.
+                $panel['providers'] = $this->prepareProvidersForStorage($panel['providers'] ?? [], []);
+                $this->storePanel($panel);
+
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function readPanelForAdmin(): array
@@ -78,23 +99,16 @@ class AiPanelConfigService
             );
         }
 
-        $this->writePanelFile($panel);
+        $this->storePanel($panel);
+        $this->afterPanelChange();
     }
 
-    public function ensurePanelFile(): void
+    /** Starts a new install with the example models. */
+    public function ensurePanel(): void
     {
-        if ($this->panelExists()) {
-            return;
+        if (! $this->panelExists()) {
+            $this->storePanel(require config_path('ai-panel.example.php'));
         }
-
-        $example = config_path('ai-panel.example.php');
-        if (is_file($example)) {
-            File::copy($example, $this->panelPath());
-
-            return;
-        }
-
-        $this->writePanelFile([]);
     }
 
     public function mergedConfig(): array
@@ -123,8 +137,8 @@ class AiPanelConfigService
     }
 
     /**
-     * Always read registry from the panel file (merged with defaults),
-     * never from the possibly-stale config() repository / config cache / OPcache.
+     * Always read registry from the saved panel (merged with defaults),
+     * never from the possibly-stale config() repository of a long-running process.
      */
     public function registry(): array
     {
@@ -404,20 +418,9 @@ class AiPanelConfigService
         return $id;
     }
 
-    protected function writePanelFile(array $panel): void
+    private function afterPanelChange(): void
     {
-        // Keep registry list order stable; only normalize associative keys for readability.
-        if (isset($panel['registry']) && is_array($panel['registry'])) {
-            $panel['registry'] = array_values($panel['registry']);
-        }
-
-        $export = var_export($this->normalizePanelForExport($panel), true);
-        $content = "<?php\n\nreturn {$export};\n";
-
-        File::ensureDirectoryExists(dirname($this->panelPath()));
-        File::put($this->panelPath(), $content);
-
-        $this->invalidatePanelCaches();
+        $this->applyToRuntime();
 
         // Long-running queue workers (Horizon, possibly in another container) keep the config
         // they booted with; ask them to restart gracefully so they pick up the new keys/models.
@@ -436,73 +439,9 @@ class AiPanelConfigService
         }
     }
 
-    /**
-     * Sort associative arrays for stable diffs, without re-indexing list values.
-     */
-    protected function normalizePanelForExport(array $panel): array
+    /** Puts the saved panel into config('ai'): on every boot, and again after a change. */
+    public function applyToRuntime(): void
     {
-        ksort($panel);
-
-        foreach ($panel as $key => $value) {
-            if (! is_array($value)) {
-                continue;
-            }
-
-            if ($key === 'registry') {
-                $panel[$key] = array_map(function ($entry) {
-                    if (! is_array($entry)) {
-                        return $entry;
-                    }
-                    ksort($entry);
-                    foreach (['capabilities', 'is_default'] as $listKey) {
-                        if (isset($entry[$listKey]) && is_array($entry[$listKey])) {
-                            $entry[$listKey] = array_values($entry[$listKey]);
-                        }
-                    }
-
-                    return $entry;
-                }, array_values($value));
-
-                continue;
-            }
-
-            if ($this->isListArray($value)) {
-                $panel[$key] = array_values($value);
-            } else {
-                $panel[$key] = Arr::sortRecursive($value);
-            }
-        }
-
-        return $panel;
-    }
-
-    protected function isListArray(array $array): bool
-    {
-        if ($array === []) {
-            return true;
-        }
-
-        return array_keys($array) === range(0, count($array) - 1);
-    }
-
-    /**
-     * Force PHP/Laravel to re-read ai-panel.php after writes.
-     */
-    public function invalidatePanelCaches(): void
-    {
-        $path = $this->panelPath();
-
-        if (function_exists('opcache_invalidate') && is_file($path)) {
-            @opcache_invalidate($path, true);
-        }
-
-        clearstatcache(true, $path);
-
-        // Refresh in-memory config for the rest of this request / worker.
-        try {
-            config(['ai' => $this->mergedConfig()]);
-        } catch (\Throwable) {
-            // ignore during early bootstrap
-        }
+        config(['ai' => array_merge((array) config('ai', []), $this->mergedConfig())]);
     }
 }

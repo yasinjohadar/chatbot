@@ -18,7 +18,7 @@ class AISettingsController extends Controller
 
     public function index(): Response
     {
-        $this->panelConfig->ensurePanelFile();
+        $this->panelConfig->ensurePanel();
 
         $panel = $this->panelConfig->readPanelForAdmin();
         $defaults = require config_path('ai.defaults.php');
@@ -57,8 +57,6 @@ class AISettingsController extends Controller
             'providers' => $providers,
             'providerLabels' => (object) config('ai.provider_labels', []),
             'capabilityLabels' => (object) config('ai.capability_labels', []),
-            'panelExists' => $this->panelConfig->panelExists(),
-            'panelPath' => $this->panelConfig->panelPath(),
         ]);
     }
 

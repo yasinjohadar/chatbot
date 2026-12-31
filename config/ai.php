@@ -1,22 +1,5 @@
 <?php
 
-use App\Services\Ai\AiPanelConfigService;
-
-$defaults = require __DIR__.'/ai.defaults.php';
-
-// Admin-managed overrides (keys, models) — stored under storage/ (shared volume in Docker).
-$panelPath = AiPanelConfigService::panelFilePath();
-$panel = is_file($panelPath)
-    ? require $panelPath
-    : [];
-
-$merged = array_replace_recursive($defaults, $panel);
-
-if (! empty($merged['providers'])) {
-    $merged['providers'] = AiPanelConfigService::withDefaultKeys(
-        AiPanelConfigService::decryptProviderKeys($merged['providers']),
-        $defaults['providers'] ?? [],
-    );
-}
-
-return $merged;
+// The keys and models saved in the admin panel live in the database (system_settings) and are added
+// to this config when the app boots: see AppServiceProvider and AiPanelConfigService::applyToRuntime().
+return require __DIR__.'/ai.defaults.php';

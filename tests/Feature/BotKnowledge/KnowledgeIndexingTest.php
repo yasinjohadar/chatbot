@@ -132,7 +132,6 @@ describe('indexing', function () {
 
     it('indexes missing knowledge after the AI settings are saved', function () {
         Queue::fake();
-        $this->app->useStoragePath(sys_get_temp_dir().'/panel-'.uniqid());
         app(AiPanelConfigService::class)->savePanel(['providers' => ['openai' => ['key' => 'x']]]);
 
         Queue::assertPushed(EmbedKnowledgeChunksJob::class);

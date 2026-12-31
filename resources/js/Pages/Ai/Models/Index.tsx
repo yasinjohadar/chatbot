@@ -34,11 +34,7 @@ export default function Index({ registry, providerLabels, capabilityLabels, stat
             <PageHeader
                 title="موديلات AI"
                 pageTitle="موديلات الذكاء الاصطناعي"
-                subtitle={
-                    <>
-                        سجل الموديلات المُدار عبر <code>storage/app/ai-panel.php</code>
-                    </>
-                }
+                subtitle="الموديلات التي يستخدمها النظام، محفوظة في قاعدة البيانات"
                 breadcrumbs={[{ label: 'لوحة التحكم', to: 'admin.dashboard' }, { label: 'الذكاء الاصطناعي' }, { label: 'الموديلات' }]}
                 actions={
                     <div className="d-flex gap-3 flex-wrap">

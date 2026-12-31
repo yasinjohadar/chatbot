@@ -20,7 +20,7 @@ class AiModelConfigController extends Controller
 
     public function index(): Response
     {
-        $this->panelConfig->ensurePanelFile();
+        $this->panelConfig->ensurePanel();
 
         $registry = $this->panelConfig->registry();
         $providerLabels = config('ai.provider_labels', []);
@@ -54,7 +54,7 @@ class AiModelConfigController extends Controller
 
     public function create(Request $request): Response
     {
-        $this->panelConfig->ensurePanelFile();
+        $this->panelConfig->ensurePanel();
 
         $mode = $request->query('mode', 'catalog');
         if (! in_array($mode, ['catalog', 'custom'], true)) {
@@ -244,7 +244,7 @@ class AiModelConfigController extends Controller
 
     protected function formData(): array
     {
-        $this->panelConfig->ensurePanelFile();
+        $this->panelConfig->ensurePanel();
 
         $panel = $this->panelConfig->readPanelForAdmin();
         $defaults = require config_path('ai.defaults.php');
@@ -288,13 +288,13 @@ class AiModelConfigController extends Controller
 
     protected function refreshConfig(): void
     {
-        // Always clear config cache so the next request rebuilds from ai-panel.php
+        // Always clear config cache so no old key stays in a cached config
         try {
             Artisan::call('config:clear');
         } catch (\Throwable $e) {
             Log::warning('AI panel config:clear failed: '.$e->getMessage());
         }
 
-        $this->panelConfig->invalidatePanelCaches();
+        $this->panelConfig->applyToRuntime();
     }
 }

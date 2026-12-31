@@ -179,7 +179,7 @@ Route::middleware(['auth', 'check.user.active'])->prefix('admin')->name('admin.'
         Route::post('content/improve', [\App\Http\Controllers\Admin\AIContentController::class, 'improve'])->name('content.improve');
         Route::post('content/grammar-check', [\App\Http\Controllers\Admin\AIContentController::class, 'grammarCheck'])->name('content.grammar-check');
 
-        // Settings & models (config/ai-panel.php)
+        // Settings & models (saved in the database)
         Route::get('settings', [\App\Http\Controllers\Admin\AISettingsController::class, 'index'])->name('settings.index');
         Route::put('settings', [\App\Http\Controllers\Admin\AISettingsController::class, 'update'])->name('settings.update');
         Route::post('models/test-connection', [\App\Http\Controllers\Admin\AiModelConfigController::class, 'testConnection'])

@@ -2,33 +2,16 @@
 
 use App\Models\User;
 use App\Services\Ai\AiPanelConfigService;
-use Illuminate\Support\Facades\File;
 use Inertia\Testing\AssertableInertia as Assert;
 use Spatie\Permission\Models\Role;
 
 beforeEach(function () {
     $this->withoutVite();
 
-    $path = storage_path('app/ai-panel.php');
-    if (File::exists($path)) {
-        $this->panelBackup = File::get($path);
-    } else {
-        $this->panelBackup = null;
-    }
-
-    File::put($path, "<?php\n\nreturn ['registry' => [], 'providers' => []];\n");
-
     Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
 });
 
 afterEach(function () {
-    $path = storage_path('app/ai-panel.php');
-    File::delete($path);
-
-    if (isset($this->panelBackup) && $this->panelBackup !== null) {
-        File::put($path, $this->panelBackup);
-    }
-
     if (app()->configurationIsCached()) {
         \Illuminate\Support\Facades\Artisan::call('config:clear');
     }

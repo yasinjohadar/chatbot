@@ -5,26 +5,15 @@ use App\Models\User;
 use App\Services\Ai\AiPanelConfigService;
 use App\Services\SiteSettingsService;
 use Illuminate\Support\Facades\Artisan;
-use Illuminate\Support\Facades\File;
 use Inertia\Testing\AssertableInertia as Assert;
 
 beforeEach(function () {
     $this->withoutVite();
 
-    // The AI pages read/write storage/app/ai-panel.php: sandbox it.
-    $path = storage_path('app/ai-panel.php');
-    $this->panelBackup = File::exists($path) ? File::get($path) : null;
-    File::put($path, "<?php\n\nreturn ['registry' => [], 'providers' => []];\n");
-
     $this->admin = User::factory()->create();
 });
 
 afterEach(function () {
-    $path = storage_path('app/ai-panel.php');
-    File::delete($path);
-    if ($this->panelBackup !== null) {
-        File::put($path, $this->panelBackup);
-    }
     if (app()->configurationIsCached()) {
         Artisan::call('config:clear');
     }
@@ -56,11 +45,10 @@ it('renders the AI settings page without leaking keys', function () {
             ->has('settings.request_timeout')
             ->has('providers.0', fn (Assert $p) => $p->hasAll(['slug', 'has_key', 'has_url', 'url'])->missing('key'))
             ->has('providerLabels')
-            ->has('capabilityLabels')
-            ->has('panelPath'));
+            ->has('capabilityLabels'));
 });
 
-it('saves AI settings to the panel file', function () {
+it('saves AI settings to the database', function () {
     $this->actingAs($this->admin)
         ->put(route('admin.ai.settings.update'), [
             'default' => 'openai',

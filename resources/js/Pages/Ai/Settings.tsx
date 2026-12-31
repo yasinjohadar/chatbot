@@ -23,8 +23,6 @@ interface Props {
     providers: ProviderRow[];
     providerLabels: Record<string, string>;
     capabilityLabels: Record<string, string>;
-    panelExists: boolean;
-    panelPath: string;
 }
 
 const DEFAULT_FIELDS = [
@@ -36,7 +34,7 @@ const DEFAULT_FIELDS = [
 
 type ProviderInput = { key: string; url?: string };
 
-export default function Settings({ settings, providers, providerLabels, capabilityLabels, panelExists, panelPath }: Props) {
+export default function Settings({ settings, providers, providerLabels, capabilityLabels }: Props) {
     const form = useForm({
         default: settings.default,
         default_for_images: settings.default_for_images,
@@ -67,24 +65,13 @@ export default function Settings({ settings, providers, providerLabels, capabili
             <PageHeader
                 title="إعدادات الذكاء الاصطناعي"
                 breadcrumbs={[{ label: 'لوحة التحكم', to: 'admin.dashboard' }, { label: 'الذكاء الاصطناعي' }, { label: 'الإعدادات' }]}
-                subtitle={
-                    <>
-                        تُحفظ الإعدادات في <code>storage/app/ai-panel.php</code> (وليس في ملف <code>.env</code>)
-                    </>
-                }
+                subtitle="تُحفظ المفاتيح والإعدادات في قاعدة البيانات، والمفاتيح مشفّرة"
                 actions={
                     <AppLink to="admin.ai.models.index" className="btn btn-link text-primary fw-bold text-decoration-none p-0">
                         <i className="ri-cpu-line me-1 fs-18" /> إدارة الموديلات
                     </AppLink>
                 }
             />
-
-            {!panelExists && (
-                <div className="alert alert-info mb-4">
-                    <i className="ri-information-line me-1" />
-                    سيتم إنشاء ملف <code>storage/app/ai-panel.php</code> عند أول حفظ.
-                </div>
-            )}
 
             <form onSubmit={submit}>
                 <div className="row g-4">
@@ -222,10 +209,9 @@ export default function Settings({ settings, providers, providerLabels, capabili
                         <div className="card custom-card form-card border-info">
                             <div className="card-body">
                                 <h6 className="mb-3 fw-bold">
-                                    <i className="ri-file-code-line me-1 text-info" /> ملف الإعدادات
+                                    <i className="ri-database-2-line me-1 text-info" /> أين تُحفظ؟
                                 </h6>
-                                <p className="fs-13 text-muted mb-2">المسار:</p>
-                                <code className="d-block mb-3 small">{panelPath}</code>
+                                <p className="fs-13 text-muted mb-3">في قاعدة البيانات، فتبقى بعد كل إعادة نشر.</p>
                                 <ul className="fs-13 text-muted mb-0 ps-3">
                                     <li className="mb-2">
                                         لا حاجة لتعديل <code>.env</code> لمفاتيح AI
