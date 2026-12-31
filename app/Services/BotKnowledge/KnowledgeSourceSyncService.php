@@ -168,12 +168,22 @@ class KnowledgeSourceSyncService
     }
 
     /**
+     * Also used by the WhatsApp assistant's fetch_page tool.
+     *
+     * @param  (callable(string): bool)|null  $allowed  checks every redirect target; null = follow all
      * @return array{url: string, title: ?string, text: string, links: string[]}
      */
-    /** Also used by the WhatsApp assistant's fetch_page tool. */
-    public function fetchPage(string $url): array
+    public function fetchPage(string $url, ?callable $allowed = null): array
     {
         $response = Http::timeout(30)
+            ->when($allowed !== null, fn ($http) => $http->withOptions(['allow_redirects' => [
+                'max' => 5,
+                'on_redirect' => function ($request, $response, $uri) use ($allowed) {
+                    if (! $allowed((string) $uri)) {
+                        throw new \RuntimeException('Redirect to a forbidden address.');
+                    }
+                },
+            ]]))
             ->withHeaders([
                 'User-Agent' => 'ChatBotKnowledgeBot/1.0 (+local knowledge sync)',
                 'Accept' => 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8',

@@ -36,12 +36,14 @@ class FetchPage implements Tool
             return 'رابط غير صالح.';
         }
 
-        if (! DomainAllowList::allows($this->domains, $url) || DomainAllowList::isPrivateHost($url)) {
+        // Checked again on every redirect: a public page must not lead to an internal address.
+        $allowed = fn (string $target) => DomainAllowList::allows($this->domains, $target) && ! DomainAllowList::isPrivateHost($target);
+        if (! $allowed($url)) {
             return 'هذا الموقع غير مسموح به.';
         }
 
         try {
-            $page = $this->fetcher->fetchPage($url);
+            $page = $this->fetcher->fetchPage($url, $allowed);
         } catch (Throwable) {
             return 'تعذّر قراءة الصفحة.';
         }

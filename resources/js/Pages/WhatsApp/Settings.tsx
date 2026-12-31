@@ -652,7 +652,7 @@ export default function Settings({ settings, hasSearchKey, replyModels, defaultR
                                                 'auto_reply_customer_web_domains',
                                                 'مواقع البحث للمحادثات الخاصة (مواقعكم ومواقع التوثيق)',
                                                 3,
-                                                'نطاق في كل سطر، مثل موقعكم أو laravel.com و php.net. يبحث المجيب في هذه المواقع فقط؛ إن تُركت فارغة لا يبحث في الويب للعملاء.',
+                                                'نطاق في كل سطر، مثل موقعكم أو laravel.com و php.net. يبحث المجيب في هذه المواقع فقط؛ إن تُركت فارغة يبحث في الويب كله (أو لا يبحث إذا أوقفت الإجابة من معرفة الذكاء الاصطناعي).',
                                                 'example.com',
                                                 'ltr',
                                             )}

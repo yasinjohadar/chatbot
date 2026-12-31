@@ -41,8 +41,14 @@ it('gives the customer assistant marketing facts and handoff, restricted web sea
     expect(promptedTools())->toBe(['search_knowledge_base', 'web_search:example.edu', 'get_marketing_facts', 'request_human_handoff', 'save_lead']);
 });
 
-it('never lets the customer assistant search the open web', function () {
+it('lets the customer assistant search the open web when no sites are listed', function () {
     runAssistant(AssistantRunner::MODE_CUSTOMER, ['auto_reply_customer_web_domains' => []]);
+
+    expect(promptedTools())->toContain('web_search:');
+});
+
+it('keeps the customer assistant off the web when it may only use our own information', function () {
+    runAssistant(AssistantRunner::MODE_CUSTOMER, ['auto_reply_customer_web_domains' => [], 'auto_reply_general_knowledge_enabled' => false]);
 
     expect(promptedTools())->toBe(['search_knowledge_base', 'get_marketing_facts', 'request_human_handoff', 'save_lead']);
 });
@@ -218,6 +224,20 @@ it('checks the allowed sites before answering a programming question from memory
     $build = fn (bool $web) => app(App\Services\WhatsApp\AutoReply\WhatsAppAutoReplyPromptBuilder::class)
         ->buildAgentInstructions('customer', ['auto_reply_general_knowledge_enabled' => true], 'كيف أستخدم match في PHP؟', $web);
 
-    expect($build(true))->toContain('فابحث فيها عبر بحث الويب قبل أن تجيب')
-        ->and($build(false))->not->toContain('فابحث فيها عبر بحث الويب');
+    expect($build(true))->toContain('فابحث في الويب قبل أن تجيب')
+        ->and($build(false))->not->toContain('فابحث في الويب قبل أن تجيب')->toContain('لا يمكنك تأكيد أحدث معلومة عنه');
+});
+
+it('does not follow a public page to an internal address', function () {
+    Illuminate\Support\Facades\Http::fake([
+        '1.1.1.1/*' => Illuminate\Support\Facades\Http::response('', 302, ['Location' => 'http://127.0.0.1/secret']),
+        '1.0.0.1/*' => Illuminate\Support\Facades\Http::response('', 302, ['Location' => 'http://8.8.8.8/page']),
+        '8.8.8.8/*' => Illuminate\Support\Facades\Http::response('public text', 200, ['Content-Type' => 'text/plain']),
+        '127.0.0.1/*' => Illuminate\Support\Facades\Http::response('internal secret', 200, ['Content-Type' => 'text/plain']),
+    ]);
+    $read = fn (string $url) => (string) (new App\Ai\Tools\FetchPage(app(App\Services\BotKnowledge\KnowledgeSourceSyncService::class), [], new ToolActivity))
+        ->handle(new Request(['url' => $url]));
+
+    expect($read('http://1.1.1.1/a'))->toBe('تعذّر قراءة الصفحة.')
+        ->and($read('http://1.0.0.1/a'))->toContain('public text');
 });

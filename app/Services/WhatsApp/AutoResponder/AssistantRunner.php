@@ -140,8 +140,8 @@ class AssistantRunner
             ? ($settings['auto_reply_tech_web_domains'] ?? [])
             : ($settings['auto_reply_customer_web_domains'] ?? []);
 
-        // Customers may only be answered from our official sites: no list, no web.
-        if ($mode === self::MODE_CUSTOMER && $domains === []) {
+        // No list: the whole web, or none when customers may only be answered from our own information.
+        if ($mode === self::MODE_CUSTOMER && $domains === [] && ! ($settings['auto_reply_general_knowledge_enabled'] ?? true)) {
             return [[], 'none'];
         }
 
