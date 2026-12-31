@@ -64,7 +64,7 @@ class AutoResponderSender
     /**
      * @param  WhatsAppMessage|null  $replyTo  In groups: the question to quote and whose author to mention.
      */
-    public function sendText(string $instanceName, WhatsAppChat $chat, string $text, ?WhatsAppMessage $replyTo = null, string $source = WhatsAppMessage::SOURCE_BOT): WhatsAppMessage
+    public function sendText(string $instanceName, WhatsAppChat $chat, string $text, ?WhatsAppMessage $replyTo = null, string $source = WhatsAppMessage::SOURCE_BOT, ?int $botRunId = null): WhatsAppMessage
     {
         $options = [];
         if ($chat->is_group && $replyTo) {
@@ -84,25 +84,60 @@ class AutoResponderSender
             }
         }
 
+        $message = $this->createOutbound($instanceName, $chat, WhatsAppMessage::TYPE_TEXT, $text, $replyTo, $source, botRunId: $botRunId);
+
+        return $this->deliver($message, $chat, $instanceName,
+            fn (string $instance) => $this->evolution->clientFor(null, $instance)->sendText($instance, $chat->chat_jid, $text, $options));
+    }
+
+    /**
+     * Send a text file (long code, overflow of a long answer). It is never quoted: the text
+     * part before it already quotes the question in groups.
+     */
+    public function sendDocument(string $instanceName, WhatsAppChat $chat, string $fileName, string $content, ?WhatsAppMessage $replyTo = null, ?int $botRunId = null): WhatsAppMessage
+    {
+        $message = $this->createOutbound($instanceName, $chat, WhatsAppMessage::TYPE_DOCUMENT, $fileName, $replyTo, WhatsAppMessage::SOURCE_BOT, [
+            'file_name' => $fileName,
+            // Kept for the inbox when reasonably small.
+            'file_content' => strlen($content) <= 65536 ? $content : null,
+        ], $botRunId);
+
+        $payload = [
+            'number' => $chat->chat_jid,
+            'mediatype' => 'document',
+            'mimetype' => str_ends_with($fileName, '.md') ? 'text/markdown' : 'text/plain',
+            'media' => base64_encode($content),
+            'fileName' => $fileName,
+        ];
+
+        return $this->deliver($message, $chat, $instanceName,
+            fn (string $instance) => $this->evolution->clientFor(null, $instance)->sendMedia($instance, $payload));
+    }
+
+    private function createOutbound(string $instanceName, WhatsAppChat $chat, string $type, string $body, ?WhatsAppMessage $replyTo, string $source, array $extra = [], ?int $botRunId = null): WhatsAppMessage
+    {
         $contact = $replyTo?->contact ?? WhatsAppContact::findOrCreateByWaId($chat->chat_jid);
-        $message = WhatsAppMessage::create([
+
+        return WhatsAppMessage::create([
             'direction' => WhatsAppMessage::DIRECTION_OUTBOUND,
             'contact_id' => $contact->id,
             'chat_id' => $chat->id,
             'is_group' => $chat->is_group,
             'source' => $source,
-            'quoted_message_id' => $replyTo?->meta_message_id,
-            'type' => WhatsAppMessage::TYPE_TEXT,
-            'body' => $text,
+            'bot_run_id' => $botRunId,
+            'quoted_message_id' => $type === WhatsAppMessage::TYPE_TEXT ? $replyTo?->meta_message_id : null,
+            'type' => $type,
+            'body' => $body,
             'status' => WhatsAppMessage::STATUS_QUEUED,
-            'payload' => ['evolution_instance_name' => $instanceName],
+            'payload' => ['evolution_instance_name' => $instanceName, ...array_filter($extra, fn ($v) => $v !== null)],
         ]);
+    }
 
+    /** Send through the rotating sender (so the id is registered and its fromMe echo is not taken for staff). */
+    private function deliver(WhatsAppMessage $message, WhatsAppChat $chat, string $instanceName, callable $send): WhatsAppMessage
+    {
         try {
-            $sent = $this->rotatingSend->sendWithRotation(
-                fn (string $instance) => $this->evolution->clientFor(null, $instance)->sendText($instance, $chat->chat_jid, $text, $options),
-                $instanceName,
-            );
+            $sent = $this->rotatingSend->sendWithRotation($send, $instanceName);
         } catch (Throwable $e) {
             $message->update(['status' => WhatsAppMessage::STATUS_FAILED, 'error' => ['message' => $e->getMessage()]]);
             throw $e;

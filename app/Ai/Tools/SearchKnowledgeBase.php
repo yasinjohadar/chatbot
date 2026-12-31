@@ -32,6 +32,7 @@ class SearchKnowledgeBase implements Tool
         $query = trim((string) ($request['query'] ?? ''));
         $chunks = $this->retriever->retrieve($query, 5, 0.25, $this->audience);
         $this->activity->record($this->name(), $query, $chunks->map(fn ($c) => $c->page?->url)->filter()->values()->all());
+        $this->activity->knowledgeHits += $chunks->count();
 
         return $chunks->isEmpty()
             ? 'لا توجد نتائج في المعرفة الداخلية لهذا السؤال.'

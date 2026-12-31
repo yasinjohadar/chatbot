@@ -9,6 +9,7 @@ use App\Models\WhatsAppMessage;
 use App\Models\WhatsAppWebhookEvent;
 use App\Services\WhatsApp\AutoReply\WhatsAppAutoReplyService;
 use App\Services\WhatsApp\AutoResponder\BotIdentity;
+use App\Services\WhatsApp\AutoResponder\ReplyRatingService;
 use App\Services\WhatsApp\AutoResponder\SentMessageRegistry;
 use App\Services\WhatsApp\WebhookParser;
 use Illuminate\Bus\Queueable;
@@ -23,6 +24,7 @@ class ProcessWhatsAppWebhookEventJob implements ShouldQueue
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
     public int $tries = 3;
+
     public int $backoff = 5;
 
     public function __construct(
@@ -76,6 +78,15 @@ class ProcessWhatsAppWebhookEventJob implements ShouldQueue
     protected function processInboundMessage(InboundMessageDTO $messageDTO, WhatsAppAutoReplyService $autoReplyService): void
     {
         $instanceName = (string) ($this->webhookEvent->payload['instance'] ?? '');
+
+        // Reactions are ratings, never messages: not stored, never answered.
+        if ($messageDTO->type === 'reaction') {
+            if (! $messageDTO->fromMe) {
+                app(ReplyRatingService::class)->fromReaction($messageDTO);
+            }
+
+            return;
+        }
 
         if ($messageDTO->fromMe) {
             $this->processOwnMessage($messageDTO, $instanceName);
@@ -135,7 +146,7 @@ class ProcessWhatsAppWebhookEventJob implements ShouldQueue
             ]
         );
 
-        if (!$message->wasRecentlyCreated) {
+        if (! $message->wasRecentlyCreated) {
             return;
         }
 
@@ -205,10 +216,11 @@ class ProcessWhatsAppWebhookEventJob implements ShouldQueue
         // Find message by meta_message_id
         $message = WhatsAppMessage::byMetaMessageId($statusDTO->messageId)->first();
 
-        if (!$message) {
+        if (! $message) {
             Log::channel('whatsapp')->warning('Status update received for unknown message', [
                 'meta_message_id' => $statusDTO->messageId,
             ]);
+
             return;
         }
 

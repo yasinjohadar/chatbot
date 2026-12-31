@@ -21,6 +21,7 @@ class WhatsAppMessage extends Model
         'sender_name',
         'quoted_message_id',
         'source',
+        'bot_run_id',
         'meta_message_id',
         'type',
         'body',
@@ -56,25 +57,35 @@ class WhatsAppMessage extends Model
      * Message directions
      */
     public const DIRECTION_INBOUND = 'inbound';
+
     public const DIRECTION_OUTBOUND = 'outbound';
 
     /**
      * Message statuses
      */
     public const STATUS_QUEUED = 'queued';
+
     public const STATUS_SENT = 'sent';
+
     public const STATUS_DELIVERED = 'delivered';
+
     public const STATUS_READ = 'read';
+
     public const STATUS_FAILED = 'failed';
 
     /**
      * Message types
      */
     public const TYPE_TEXT = 'text';
+
     public const TYPE_TEMPLATE = 'template';
+
     public const TYPE_IMAGE = 'image';
+
     public const TYPE_DOCUMENT = 'document';
+
     public const TYPE_AUDIO = 'audio';
+
     public const TYPE_VIDEO = 'video';
 
     /**

@@ -16,6 +16,7 @@ interface WhatsAppSettings {
     max_delay: number;
     auto_reply: boolean;
     auto_reply_use_ai: boolean;
+    auto_reply_ai_model_id: string;
     auto_reply_message: string;
     auto_reply_ai_system_prompt: string;
     auto_reply_evolution_instance: string;
@@ -42,7 +43,27 @@ interface WhatsAppSettings {
     auto_reply_history_messages: number;
     auto_reply_voice_enabled: boolean;
     auto_reply_images_enabled: boolean;
+    auto_reply_files_enabled: boolean;
+    auto_reply_code_file_min_lines: number;
+    auto_reply_tech_effort: 'default' | 'low' | 'medium' | 'high';
+    auto_reply_welcome_enabled: boolean;
+    auto_reply_welcome_message: string;
+    auto_reply_welcome_after_days: number;
+    auto_reply_menu_enabled: boolean;
+    auto_reply_menu_items: string;
+    auto_reply_hours_enabled: boolean;
+    auto_reply_hours: { open: boolean; from: string; to: string }[];
+    auto_reply_hours_timezone: string;
+    auto_reply_hours_mode: 'always' | 'outside_only';
+    auto_reply_offhours_message: string;
+    auto_reply_followup_enabled: boolean;
+    auto_reply_followup_days: number;
+    auto_reply_followup_message: string;
 }
+
+const DAY_NAMES = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+
+const TIMEZONES = ['Asia/Damascus', 'Asia/Riyadh', 'Asia/Dubai', 'Asia/Baghdad', 'Asia/Amman', 'Asia/Beirut', 'Africa/Cairo', 'Europe/Istanbul', 'Africa/Casablanca', 'UTC'];
 
 type TextKey = { [K in keyof WhatsAppSettings]: WhatsAppSettings[K] extends string ? K : never }[keyof WhatsAppSettings];
 
@@ -53,6 +74,26 @@ interface TestReply {
     handoff: boolean;
     web_mode: string;
     error: string | null;
+    provider?: string | null;
+    model?: string | null;
+    parts?: { type: 'text' | 'document'; text: string; file_name?: string }[];
+}
+
+interface ReplyModel {
+    id: string;
+    name: string;
+    provider: string;
+    provider_label: string;
+    model_key: string;
+    has_key: boolean;
+}
+
+interface Props {
+    settings: WhatsAppSettings;
+    hasSearchKey: boolean;
+    replyModels: ReplyModel[];
+    defaultReplyModel: { provider_label: string; model_key: string };
+    selectedReplyModelMissing: boolean;
 }
 
 interface GroupOption {
@@ -89,8 +130,9 @@ function SectionCard({ icon, title, children }: { icon: string; title: string; c
     );
 }
 
-export default function Settings({ settings, hasSearchKey }: { settings: WhatsAppSettings; hasSearchKey: boolean }) {
-    const form = useForm<WhatsAppSettings>({ ...settings });
+export default function Settings({ settings, hasSearchKey, replyModels, defaultReplyModel, selectedReplyModelMissing }: Props) {
+    // A deleted/disabled saved model is dropped so saving falls back to the default instead of failing validation.
+    const form = useForm<WhatsAppSettings>({ ...settings, auto_reply_ai_model_id: selectedReplyModelMissing ? '' : settings.auto_reply_ai_model_id });
     const { data, setData, errors } = form;
     const [test, setTest] = useState<TestState>(null);
     const [showTest, setShowTest] = useState(false);
@@ -109,6 +151,12 @@ export default function Settings({ settings, hasSearchKey }: { settings: WhatsAp
             {errors[name] && <div className="text-danger small mt-1">{errors[name]}</div>}
         </div>
     );
+
+    const selectedModel = replyModels.find((m) => m.id === data.auto_reply_ai_model_id) ?? null;
+    const modelsByProvider = replyModels.reduce<Record<string, ReplyModel[]>>((groups, m) => {
+        (groups[m.provider_label] ??= []).push(m);
+        return groups;
+    }, {});
 
     const allowedGroups = data.auto_reply_allowed_groups.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
     const toggleGroup = (jid: string) =>
@@ -243,10 +291,54 @@ export default function Settings({ settings, hasSearchKey }: { settings: WhatsAp
                                     <div className="col-md-6 mb-3">
                                         {toggle('auto_reply_use_ai', <strong>استخدام الذكاء الاصطناعي للرد</strong>)}
                                         <small className="text-muted">
-                                            يعتمد على النموذج المضبوط في <AppLink to="admin.ai.settings.index">إعدادات الذكاء الاصطناعي</AppLink> وقاعدة المعرفة في{' '}
-                                            <AppLink to="admin.bot-knowledge.domains.index">مجيب آلي</AppLink>.
+                                            يعتمد على نموذج الردود المختار أدناه وقاعدة المعرفة في <AppLink to="admin.bot-knowledge.domains.index">مجيب آلي</AppLink>.
                                         </small>
                                     </div>
+
+                                    {data.auto_reply_use_ai && (
+                                        <div className="col-md-12 mb-3">
+                                            <label className="form-label" htmlFor="auto_reply_ai_model_id">
+                                                نموذج الردود
+                                            </label>
+                                            <select
+                                                className="form-select"
+                                                id="auto_reply_ai_model_id"
+                                                name="auto_reply_ai_model_id"
+                                                value={selectedModel ? data.auto_reply_ai_model_id : ''}
+                                                onChange={(e) => setData('auto_reply_ai_model_id', e.target.value)}
+                                            >
+                                                <option value="">
+                                                    الافتراضي العام ({defaultReplyModel.provider_label} — {defaultReplyModel.model_key})
+                                                </option>
+                                                {Object.entries(modelsByProvider).map(([label, models]) => (
+                                                    <optgroup key={label} label={label}>
+                                                        {models.map((m) => (
+                                                            <option key={m.id} value={m.id}>
+                                                                {m.name} ({m.model_key}){m.has_key ? '' : ' — بدون مفتاح API'}
+                                                            </option>
+                                                        ))}
+                                                    </optgroup>
+                                                ))}
+                                            </select>
+                                            <small className="text-muted">
+                                                يرد هذا النموذج على المحادثات الخاصة والمجموعات معاً. لإضافة نموذج (مثل Claude) أو تفعيله:{' '}
+                                                <AppLink to="admin.ai.models.index">إدارة النماذج</AppLink>، ولمفاتيح المزودين:{' '}
+                                                <AppLink to="admin.ai.settings.index">إعدادات الذكاء الاصطناعي</AppLink>.
+                                            </small>
+                                            {selectedReplyModelMissing && !selectedModel && (
+                                                <div className="alert alert-warning py-2 small mt-2 mb-0">
+                                                    <i className="ri-error-warning-line me-1" /> النموذج المحفوظ سابقاً حُذف أو عُطّل، فالمجيب يستخدم الآن النموذج الافتراضي العام.
+                                                </div>
+                                            )}
+                                            {selectedModel && !selectedModel.has_key && (
+                                                <div className="alert alert-warning py-2 small mt-2 mb-0">
+                                                    <i className="ri-key-2-line me-1" /> لا يوجد مفتاح API لمزود {selectedModel.provider_label}، فستفشل الردود. أضف المفتاح في{' '}
+                                                    <AppLink to="admin.ai.settings.index">إعدادات الذكاء الاصطناعي</AppLink>.
+                                                </div>
+                                            )}
+                                            {errors.auto_reply_ai_model_id && <div className="text-danger small mt-1">{errors.auto_reply_ai_model_id}</div>}
+                                        </div>
+                                    )}
 
                                     <div className="col-md-12 mb-3">
                                         <label className="form-label">رسالة الرد التلقائي (عند تعطيل الذكاء الاصطناعي)</label>
@@ -294,9 +386,15 @@ export default function Settings({ settings, hasSearchKey }: { settings: WhatsAp
                                     {num('auto_reply_typing_duration', 'مدة الكتابة (typing)', 0, 30, 'col-md-3')}
                                     {num('auto_reply_debounce_seconds', 'مهلة تجميع الرسائل (debounce)', 1, 120, 'col-md-3')}
 
-                                    {num('auto_reply_max_chunks', 'أقصى عدد أجزاء للرد', 1, 10)}
-                                    {num('auto_reply_chunk_max_chars', 'أقصى طول لكل جزء (حرف)', 50, 2000)}
-                                    {num('auto_reply_contact_cooldown', 'فترة تهدئة لكل جهة اتصال (ثانية)', 0, 600)}
+                                    {num('auto_reply_max_chunks', 'أقصى عدد رسائل للرد', 1, 10, 'col-md-3')}
+                                    {num('auto_reply_chunk_max_chars', 'أقصى طول لكل رسالة (حرف)', 50, 2000, 'col-md-3')}
+                                    {num('auto_reply_code_file_min_lines', 'إرسال الكود كملف ابتداءً من (سطر)', 5, 200, 'col-md-3')}
+                                    {num('auto_reply_contact_cooldown', 'فترة تهدئة لكل جهة اتصال (ثانية)', 0, 600, 'col-md-3')}
+                                    <div className="col-md-12 mb-3">
+                                        <small className="text-muted">
+                                            لا يُحذف شيء من الرد: الكود الطويل يُرسل ملفاً (مثل solution.php)، وما يزيد عن عدد الرسائل يُرسل في ملف answer.md.
+                                        </small>
+                                    </div>
 
                                     <div className="col-md-6 mb-3">
                                         <label className="form-label">رقم اختبار الرد التلقائي (اختياري)</label>
@@ -310,6 +408,138 @@ export default function Settings({ settings, hasSearchKey }: { settings: WhatsAp
                                         />
                                         {errors.auto_reply_test_phone && <div className="text-danger small mt-1">{errors.auto_reply_test_phone}</div>}
                                     </div>
+                                </SectionCard>
+
+                                {/* Welcome, menu & working hours (private chats) */}
+                                <SectionCard icon="ri-hand-heart-line" title="الترحيب والقائمة وساعات العمل (المحادثات الخاصة)">
+                                    <div className="col-md-6 mb-3">
+                                        {toggle('auto_reply_welcome_enabled', <strong>رسالة ترحيب</strong>)}
+                                        <small className="text-muted">تُرسل في أول محادثة، أو عند العودة بعد انقطاع. إذا كانت رسالة العميل تحية فقط يكتفي البوت بالترحيب.</small>
+                                    </div>
+                                    {data.auto_reply_welcome_enabled && num('auto_reply_welcome_after_days', 'إعادة الترحيب بعد انقطاع (يوم)', 1, 365, 'col-md-6')}
+                                    {data.auto_reply_welcome_enabled && textarea('auto_reply_welcome_message', 'نص الترحيب', 3)}
+
+                                    <div className="col-md-12 mb-3">
+                                        {toggle('auto_reply_menu_enabled', <strong>قائمة مواضيع مرقّمة</strong>)}
+                                        <small className="text-muted">
+                                            تُعرض مع الترحيب، ويرد العميل برقم فيُعامل كأنه سأل عن الموضوع، أو يرسل «0» أو «القائمة» لعرضها مجدداً. قائمة نصية لأن أزرار واتساب التفاعلية لا تعمل بشكل موثوق عبر Evolution.
+                                        </small>
+                                    </div>
+                                    {data.auto_reply_menu_enabled &&
+                                        textarea(
+                                            'auto_reply_menu_items',
+                                            'المواضيع (موضوع في كل سطر، حتى 9)',
+                                            5,
+                                            'مثال: التسجيل والقبول / الرسوم والأقساط / الدعم التقني / التحدث مع موظف',
+                                            'التسجيل والقبول\nالرسوم والأقساط\nالدعم التقني\nالتحدث مع موظف',
+                                        )}
+
+                                    <div className="col-md-12 mb-3">
+                                        {toggle('auto_reply_hours_enabled', <strong>ساعات عمل الفريق</strong>)}
+                                        <small className="text-muted">خارج الدوام لا يَعِد البوت برد سريع، ويخبر العميل متى يعود الفريق عند التحويل لموظف.</small>
+                                    </div>
+                                    {data.auto_reply_hours_enabled && (
+                                        <>
+                                            <div className="col-md-6 mb-3">
+                                                <label className="form-label" htmlFor="auto_reply_hours_mode">
+                                                    دور البوت
+                                                </label>
+                                                <select
+                                                    id="auto_reply_hours_mode"
+                                                    className="form-select"
+                                                    value={data.auto_reply_hours_mode}
+                                                    onChange={(e) => setData('auto_reply_hours_mode', e.target.value as WhatsAppSettings['auto_reply_hours_mode'])}
+                                                >
+                                                    <option value="always">يرد طوال الوقت (ساعات العمل تؤثر على التحويل فقط)</option>
+                                                    <option value="outside_only">يرد خارج الدوام فقط (الفريق يرد أثناء الدوام)</option>
+                                                </select>
+                                            </div>
+                                            <div className="col-md-6 mb-3">
+                                                <label className="form-label" htmlFor="auto_reply_hours_timezone">
+                                                    المنطقة الزمنية
+                                                </label>
+                                                <select id="auto_reply_hours_timezone" className="form-select" dir="ltr" value={data.auto_reply_hours_timezone} onChange={(e) => setData('auto_reply_hours_timezone', e.target.value)}>
+                                                    {[...new Set([data.auto_reply_hours_timezone, ...TIMEZONES])].map((tz) => (
+                                                        <option key={tz} value={tz}>
+                                                            {tz}
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                            </div>
+                                            <div className="col-md-12 mb-3">
+                                                <div className="table-responsive">
+                                                    <table className="table table-sm align-middle mb-0">
+                                                        <thead>
+                                                            <tr>
+                                                                <th>اليوم</th>
+                                                                <th>دوام</th>
+                                                                <th>من</th>
+                                                                <th>إلى</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody>
+                                                            {data.auto_reply_hours.map((day, i) => {
+                                                                const setDay = (patch: Partial<typeof day>) =>
+                                                                    setData(
+                                                                        'auto_reply_hours',
+                                                                        data.auto_reply_hours.map((d, j) => (j === i ? { ...d, ...patch } : d)),
+                                                                    );
+                                                                const error = (errors as Record<string, string>)[`auto_reply_hours.${i}.to`];
+                                                                return (
+                                                                    <tr key={i}>
+                                                                        <td className="fw-medium">{DAY_NAMES[i]}</td>
+                                                                        <td>
+                                                                            <div className="form-check form-switch mb-0">
+                                                                                <input className="form-check-input" type="checkbox" aria-label={`دوام ${DAY_NAMES[i]}`} checked={day.open} onChange={(e) => setDay({ open: e.target.checked })} />
+                                                                            </div>
+                                                                        </td>
+                                                                        <td>
+                                                                            <input type="time" className="form-control form-control-sm" aria-label={`من ${DAY_NAMES[i]}`} disabled={!day.open} value={day.from} onChange={(e) => setDay({ from: e.target.value })} />
+                                                                        </td>
+                                                                        <td>
+                                                                            <input type="time" className={`form-control form-control-sm${error ? ' is-invalid' : ''}`} aria-label={`إلى ${DAY_NAMES[i]}`} disabled={!day.open} value={day.to} onChange={(e) => setDay({ to: e.target.value })} />
+                                                                            {error && <div className="invalid-feedback">{error}</div>}
+                                                                        </td>
+                                                                    </tr>
+                                                                );
+                                                            })}
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                            </div>
+                                            {textarea(
+                                                'auto_reply_offhours_message',
+                                                'رسالة التحويل خارج الدوام',
+                                                2,
+                                                <>
+                                                    تُرسل بدل «رسالة التحويل للموظف» خارج الدوام. <code>{'{next_opening}'}</code> يُستبدل بموعد عودة الفريق (مثل «غداً الساعة 09:00»).
+                                                </>,
+                                            )}
+                                        </>
+                                    )}
+                                </SectionCard>
+
+                                {/* Lead follow-up */}
+                                <SectionCard icon="ri-user-follow-line" title="متابعة العملاء المحتملين">
+                                    <div className="col-md-12 mb-3">
+                                        {toggle('auto_reply_followup_enabled', <strong>رسالة متابعة واحدة لمن صمت بعد اهتمامه</strong>)}
+                                        <small className="text-muted">
+                                            تُرسل مرة واحدة فقط لعميل حالته «جديد» في <AppLink to="admin.whatsapp-leads.index">العملاء المحتملون</AppLink>، بين 10:00 و20:00، ولا تُرسل إن ردّ عليه موظف أو كانت المحادثة موقوفة. رسالة واحدة عمداً حتى لا يُعدّ الرقم مزعجاً.
+                                        </small>
+                                    </div>
+                                    {data.auto_reply_followup_enabled && (
+                                        <>
+                                            {num('auto_reply_followup_days', 'بعد كم يوم من آخر رسالة', 1, 30, 'col-md-4')}
+                                            {textarea(
+                                                'auto_reply_followup_message',
+                                                'نص المتابعة',
+                                                2,
+                                                <>
+                                                    <code>{'{name}'}</code> اسم العميل، <code>{'{interest}'}</code> ما يهتم به.
+                                                </>,
+                                            )}
+                                        </>
+                                    )}
                                 </SectionCard>
 
                                 {/* Private chats & groups */}
@@ -355,12 +585,32 @@ export default function Settings({ settings, hasSearchKey }: { settings: WhatsAp
                                             <small className="text-muted">معرّف مجموعة في كل سطر. اتركه فارغاً للسماح بكل المجموعات التي يُشار فيها إلى الرقم.</small>
                                         </div>
                                     )}
+                                    {data.auto_reply_groups_enabled && selectedModel?.provider === 'anthropic' && (
+                                        <div className="col-md-6 mb-3">
+                                            <label className="form-label" htmlFor="auto_reply_tech_effort">
+                                                عمق التفكير للمساعد التقني (Claude)
+                                            </label>
+                                            <select
+                                                className="form-select"
+                                                id="auto_reply_tech_effort"
+                                                value={data.auto_reply_tech_effort}
+                                                onChange={(e) => setData('auto_reply_tech_effort', e.target.value as WhatsAppSettings['auto_reply_tech_effort'])}
+                                            >
+                                                <option value="high">عالٍ — أدق للأخطاء البرمجية (أبطأ وأعلى تكلفة)</option>
+                                                <option value="medium">متوسط</option>
+                                                <option value="low">منخفض — أسرع وأرخص</option>
+                                                <option value="default">افتراضي النموذج</option>
+                                            </select>
+                                            <small className="text-muted">يُطبَّق على أسئلة المجموعات فقط، ومع نماذج Claude الحديثة فقط.</small>
+                                            {errors.auto_reply_tech_effort && <div className="text-danger small mt-1">{errors.auto_reply_tech_effort}</div>}
+                                        </div>
+                                    )}
                                     {data.auto_reply_groups_enabled &&
                                         textarea('auto_reply_tech_system_prompt', 'تعليمات المساعد التقني (اختياري)', 3, 'اتركه فارغاً لاستخدام التعليمات الافتراضية للمساعد التقني.', 'أنت مساعد تقني لمجتمع ...')}
                                 </SectionCard>
 
                                 {/* Voice notes & images */}
-                                <SectionCard icon="ri-mic-line" title="الرسائل الصوتية والصور">
+                                <SectionCard icon="ri-mic-line" title="الرسائل الصوتية والصور والملفات">
                                     <div className="col-md-6 mb-3">
                                         {toggle('auto_reply_voice_enabled', <strong>فهم الرسائل الصوتية</strong>)}
                                         <small className="text-muted">تُفرَّغ الرسالة الصوتية إلى نص (تفريغ الصوت لدى OpenAI) ثم يُجاب عليها كأنها مكتوبة.</small>
@@ -368,6 +618,12 @@ export default function Settings({ settings, hasSearchKey }: { settings: WhatsAp
                                     <div className="col-md-6 mb-3">
                                         {toggle('auto_reply_images_enabled', <strong>فهم الصور</strong>)}
                                         <small className="text-muted">تُرسَل الصورة مع تعليقها للنموذج (مثل لقطة شاشة لخطأ). يحتاج نموذجاً يدعم الصور.</small>
+                                    </div>
+                                    <div className="col-md-6 mb-3">
+                                        {toggle('auto_reply_files_enabled', <strong>فهم الملفات</strong>)}
+                                        <small className="text-muted">
+                                            ملفات الكود والنصوص والسجلات (.php .py .js .log .txt …) تُقرأ كنص، وPDF يُرسل للنموذج كمستند. Word والملفات المضغوطة غير مدعومة.
+                                        </small>
                                     </div>
                                     <div className="col-md-12">
                                         <small className="text-muted">الملفات الأكبر من 10 ميجابايت تُتجاهل، ويُطلب من المرسل كتابة سؤاله.</small>
@@ -482,13 +738,38 @@ export default function Settings({ settings, hasSearchKey }: { settings: WhatsAp
                             {reply && (
                                 <div className="mt-4">
                                     {reply.error && <div className="alert alert-danger">{reply.error}</div>}
-                                    {reply.text && (
-                                        <div className="alert alert-light border" style={{ whiteSpace: 'pre-wrap' }}>
-                                            <i className="ri-robot-2-line text-primary me-1" />
-                                            {reply.text}
-                                        </div>
-                                    )}
+                                    {reply.parts && reply.parts.length > 0
+                                        ? reply.parts.map((part, i) =>
+                                              part.type === 'document' ? (
+                                                  <details key={i} className="alert alert-light border">
+                                                      <summary>
+                                                          <i className="ri-file-code-line text-primary me-1" /> ملف: <strong dir="ltr">{part.file_name}</strong>
+                                                      </summary>
+                                                      <pre className="mb-0 mt-2 small" dir="ltr" style={{ whiteSpace: 'pre-wrap' }}>
+                                                          {part.text}
+                                                      </pre>
+                                                  </details>
+                                              ) : (
+                                                  <div key={i} className="alert alert-light border" style={{ whiteSpace: 'pre-wrap' }}>
+                                                      <i className="ri-robot-2-line text-primary me-1" />
+                                                      <small className="text-muted me-1">رسالة {i + 1}</small>
+                                                      <br />
+                                                      {part.text}
+                                                  </div>
+                                              ),
+                                          )
+                                        : reply.text && (
+                                              <div className="alert alert-light border" style={{ whiteSpace: 'pre-wrap' }}>
+                                                  <i className="ri-robot-2-line text-primary me-1" />
+                                                  {reply.text}
+                                              </div>
+                                          )}
                                     <div className="d-flex flex-wrap gap-2 align-items-center">
+                                        {reply.model && (
+                                            <span className="badge-soft badge-soft-info" dir="ltr">
+                                                <i className="ri-cpu-line me-1" /> {reply.provider} / {reply.model}
+                                            </span>
+                                        )}
                                         {reply.handoff && (
                                             <span className="badge-soft badge-soft-warning">
                                                 <i className="ri-customer-service-2-line me-1" /> سيُحوَّل لموظف

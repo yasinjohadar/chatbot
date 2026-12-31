@@ -18,6 +18,7 @@ class ProductionSeeder extends Seeder
         $this->call([
             PermissionSeeder::class,
             AdminUserSeeder::class,
+            DemoUserSeeder::class,
         ]);
 
         if (AISetting::query()->doesntExist()) {

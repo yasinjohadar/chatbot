@@ -15,6 +15,7 @@ class DatabaseSeeder extends Seeder
         $this->call([
             PermissionSeeder::class,
             AdminUserSeeder::class,
+            DemoUserSeeder::class,
             AiSdkSettingsSeeder::class,
         ]);
 

@@ -11,8 +11,8 @@ use Inertia\Testing\AssertableInertia as Assert;
 beforeEach(function () {
     $this->withoutVite();
 
-    // The AI pages read/write config/ai-panel.php: sandbox it.
-    $path = config_path('ai-panel.php');
+    // The AI pages read/write storage/app/ai-panel.php: sandbox it.
+    $path = storage_path('app/ai-panel.php');
     $this->panelBackup = File::exists($path) ? File::get($path) : null;
     File::put($path, "<?php\n\nreturn ['registry' => [], 'providers' => []];\n");
 
@@ -20,7 +20,7 @@ beforeEach(function () {
 });
 
 afterEach(function () {
-    $path = config_path('ai-panel.php');
+    $path = storage_path('app/ai-panel.php');
     File::delete($path);
     if ($this->panelBackup !== null) {
         File::put($path, $this->panelBackup);

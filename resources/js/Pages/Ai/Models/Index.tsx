@@ -14,6 +14,8 @@ export interface ModelRow {
     capabilities: string[];
     is_default: string[];
     is_active: boolean;
+    price_input?: number | null;
+    price_output?: number | null;
 }
 
 interface Props {
@@ -34,7 +36,7 @@ export default function Index({ registry, providerLabels, capabilityLabels, stat
                 pageTitle="موديلات الذكاء الاصطناعي"
                 subtitle={
                     <>
-                        سجل الموديلات المُدار عبر <code>config/ai-panel.php</code>
+                        سجل الموديلات المُدار عبر <code>storage/app/ai-panel.php</code>
                     </>
                 }
                 breadcrumbs={[{ label: 'لوحة التحكم', to: 'admin.dashboard' }, { label: 'الذكاء الاصطناعي' }, { label: 'الموديلات' }]}
@@ -77,6 +79,7 @@ export default function Index({ registry, providerLabels, capabilityLabels, stat
                                     <th style={{ minWidth: 160 }}>معرّف API</th>
                                     <th style={{ minWidth: 160 }}>القدرات</th>
                                     <th style={{ minWidth: 120 }}>افتراضي</th>
+                                    <th style={{ minWidth: 120 }}>السعر $/مليون</th>
                                     <th style={{ minWidth: 90 }}>الحالة</th>
                                     <th style={{ minWidth: 120 }}>إجراءات</th>
                                 </tr>
@@ -84,7 +87,7 @@ export default function Index({ registry, providerLabels, capabilityLabels, stat
                             <tbody>
                                 {registry.length === 0 ? (
                                     <tr>
-                                        <td colSpan={7}>
+                                        <td colSpan={8}>
                                             <div className="empty-state">
                                                 <div className="empty-state-icon">
                                                     <i className="ri-cpu-line" />
@@ -130,6 +133,15 @@ export default function Index({ registry, providerLabels, capabilityLabels, stat
                                                     </span>
                                                 ))}
                                                 {model.is_default.length === 0 && <span className="text-muted">—</span>}
+                                            </td>
+                                            <td dir="ltr" className="fs-12">
+                                                {model.price_input != null || model.price_output != null ? (
+                                                    <>
+                                                        {model.price_input ?? '—'} / {model.price_output ?? '—'}
+                                                    </>
+                                                ) : (
+                                                    <span className="text-muted">—</span>
+                                                )}
                                             </td>
                                             <td>
                                                 {model.is_active ? (

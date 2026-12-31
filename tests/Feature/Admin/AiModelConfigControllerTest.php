@@ -9,7 +9,7 @@ use Spatie\Permission\Models\Role;
 beforeEach(function () {
     $this->withoutVite();
 
-    $path = config_path('ai-panel.php');
+    $path = storage_path('app/ai-panel.php');
     if (File::exists($path)) {
         $this->panelBackup = File::get($path);
     } else {
@@ -22,7 +22,7 @@ beforeEach(function () {
 });
 
 afterEach(function () {
-    $path = config_path('ai-panel.php');
+    $path = storage_path('app/ai-panel.php');
     File::delete($path);
 
     if (isset($this->panelBackup) && $this->panelBackup !== null) {

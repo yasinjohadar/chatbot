@@ -7,6 +7,7 @@ use App\Ai\Support\AiConfiguration;
 use App\Ai\Tools\FetchPage;
 use App\Ai\Tools\GetMarketingFacts;
 use App\Ai\Tools\RequestHumanHandoff;
+use App\Ai\Tools\SaveLead;
 use App\Ai\Tools\SearchKnowledgeBase;
 use App\Ai\Tools\SearchWeb;
 use App\Ai\Tools\ToolActivity;
@@ -43,8 +44,9 @@ class AssistantRunner
     /**
      * @param  Message[]  $history
      * @param  array  $attachments  laravel/ai files (e.g. images the user sent)
+     * @param  string|null  $previousQuestion  the asker's previous message (helps retrieval for follow-up questions)
      */
-    public function reply(string $mode, string $question, array $history, array $settings, ?WhatsAppChat $chat = null, array $attachments = []): AssistantReply
+    public function reply(string $mode, string $question, array $history, array $settings, ?WhatsAppChat $chat = null, array $attachments = [], ?string $previousQuestion = null): AssistantReply
     {
         $activity = new ToolActivity;
         [$provider, $model] = $this->providerAndModel($settings);
@@ -57,33 +59,64 @@ class AssistantRunner
         if ($mode === self::MODE_CUSTOMER) {
             $tools[] = new GetMarketingFacts($activity);
             $tools[] = new RequestHumanHandoff($chat, (int) ($settings['auto_reply_handoff_max_hours'] ?? 24), $activity);
+            $tools[] = new SaveLead($chat, $activity);
         }
 
-        $instructions = $this->prompts->buildAgentInstructions($mode, $settings, $question, $webTools !== []);
-        $agent = new WhatsAppAssistant($instructions, $tools, $history);
+        $instructions = $this->prompts->buildAgentInstructions($mode, $settings, $question, $webTools !== [], $previousQuestion, $activity);
+        $agent = new WhatsAppAssistant($instructions, $tools, $history, $this->providerOptions($mode, $settings, $model));
+
+        $startedAt = hrtime(true);
+        $elapsedMs = fn () => (int) ((hrtime(true) - $startedAt) / 1_000_000);
 
         try {
             $response = $agent->prompt($question, $attachments, provider: $provider, model: $model, timeout: min(60, AiConfiguration::timeout()));
             $text = trim((string) $response->text);
         } catch (Throwable $e) {
-            Log::channel('whatsapp')->error('AutoResponder: assistant failed', ['mode' => $mode, 'error' => $e->getMessage()]);
+            Log::channel('whatsapp')->error('AutoResponder: assistant failed', [
+                'mode' => $mode,
+                'provider' => $this->providerName($provider),
+                'model' => $model,
+                'error' => $e->getMessage(),
+            ]);
 
-            return new AssistantReply(null, $activity, $webMode, $e->getMessage());
+            return new AssistantReply(null, $activity, $webMode, $e->getMessage(), $this->providerName($provider), $model, null, $elapsedMs());
         }
 
-        return new AssistantReply($text !== '' ? $text : null, $activity, $webMode);
+        return new AssistantReply($text !== '' ? $text : null, $activity, $webMode, null, $this->providerName($provider), $model, $response->usage, $elapsedMs());
+    }
+
+    /**
+     * Deeper reasoning for technical questions on Claude models that accept `effort`
+     * (older Claude models reject the field, so they get nothing).
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private function providerOptions(string $mode, array $settings, string $model): array
+    {
+        $effort = (string) ($settings['auto_reply_tech_effort'] ?? 'high');
+        if ($mode !== self::MODE_TECHNICAL || ! in_array($effort, ['low', 'medium', 'high'], true) || ! self::supportsEffort($model)) {
+            return [];
+        }
+
+        return ['anthropic' => ['output_config' => ['effort' => $effort]]];
+    }
+
+    public static function supportsEffort(string $model): bool
+    {
+        return (bool) preg_match('/^claude-(opus-(4-[5-9]|[5-9])|sonnet-(4-[6-9]|[5-9])|haiku-[5-9]|fable-|mythos-)/', $model);
+    }
+
+    private function providerName(Lab|string $provider): string
+    {
+        return $provider instanceof Lab ? $provider->value : (string) $provider;
     }
 
     /** @return array{0: Lab|string, 1: string} */
     private function providerAndModel(array $settings): array
     {
-        $id = (string) ($settings['auto_reply_ai_model_id'] ?? '');
-        if ($id !== '') {
-            foreach (config('ai.registry', []) as $entry) {
-                if (($entry['id'] ?? null) === $id && ($entry['is_active'] ?? true)) {
-                    return [Lab::tryFrom($entry['provider']) ?? $entry['provider'], (string) $entry['model_key']];
-                }
-            }
+        $entry = ReplyModelResolver::find((array) config('ai.registry', []), (string) ($settings['auto_reply_ai_model_id'] ?? ''));
+        if ($entry !== null) {
+            return [Lab::tryFrom($entry['provider']) ?? $entry['provider'], (string) $entry['model_key']];
         }
 
         return [AiConfiguration::textProvider(), AiConfiguration::textModel('chat')];

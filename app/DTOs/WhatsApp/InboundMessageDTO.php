@@ -24,6 +24,7 @@ class InboundMessageDTO
         public ?string $quotedMessageId = null,
         public ?string $quotedParticipant = null,
         public array $mentionedJids = [],
+        public ?string $reactionTargetId = null,
     ) {
         if ($this->chatJid === '') {
             $this->chatJid = $this->from;

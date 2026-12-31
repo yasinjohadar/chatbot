@@ -9,7 +9,17 @@ interface CatalogItem {
     name: string;
     model_key: string;
     capabilities?: string[];
+    prices?: Partial<Record<PriceField, number>>;
 }
+
+type PriceField = 'price_input' | 'price_output' | 'price_cache_read' | 'price_cache_write';
+
+const PRICE_FIELDS: { key: PriceField; label: string }[] = [
+    { key: 'price_input', label: 'المدخلات' },
+    { key: 'price_output', label: 'المخرجات' },
+    { key: 'price_cache_read', label: 'قراءة الكاش' },
+    { key: 'price_cache_write', label: 'كتابة الكاش' },
+];
 
 interface Entry {
     id: string;
@@ -19,6 +29,10 @@ interface Entry {
     capabilities: string[];
     is_default: string[];
     is_active: boolean;
+    price_input?: number | null;
+    price_output?: number | null;
+    price_cache_read?: number | null;
+    price_cache_write?: number | null;
 }
 
 interface Props {
@@ -46,6 +60,10 @@ export default function Form({ mode, entry, supportedProviders, providerLabels, 
         is_active: entry?.is_active ?? true,
         capabilities: entry?.capabilities ?? ([] as string[]),
         is_default: entry?.is_default ?? ([] as string[]),
+        price_input: entry?.price_input != null ? String(entry.price_input) : '',
+        price_output: entry?.price_output != null ? String(entry.price_output) : '',
+        price_cache_read: entry?.price_cache_read != null ? String(entry.price_cache_read) : '',
+        price_cache_write: entry?.price_cache_write != null ? String(entry.price_cache_write) : '',
     });
     const connection = useAiConnectionTest();
 
@@ -69,6 +87,7 @@ export default function Form({ mode, entry, supportedProviders, providerLabels, 
             model_key: item.model_key,
             name: autoName ? item.name : data.name,
             capabilities: Object.keys(capabilityLabels).filter((cap) => (item.capabilities ?? []).includes(cap)),
+            ...Object.fromEntries(PRICE_FIELDS.map(({ key }) => [key, item.prices?.[key] != null ? String(item.prices[key]) : ''])),
         }));
     };
 
@@ -322,6 +341,31 @@ export default function Form({ mode, entry, supportedProviders, providerLabels, 
                                             <label className="form-check-label" htmlFor="is_active">
                                                 مفعّل
                                             </label>
+                                        </div>
+                                    </div>
+
+                                    <div className="col-12">
+                                        <label className="form-label d-block fw-semibold">السعر (دولار لكل مليون توكن، اختياري)</label>
+                                        <p className="text-muted fs-12 mb-2">يُستخدم لتقدير تكلفة ردود البوت في صفحة الإحصائيات. اتركه فارغاً إن لم تعرفه.</p>
+                                        <div className="row">
+                                            {PRICE_FIELDS.map(({ key, label }) => (
+                                                <div className="col-md-3 col-6 mb-2" key={key}>
+                                                    <label htmlFor={key} className="form-label fs-12 mb-1">
+                                                        {label}
+                                                    </label>
+                                                    <input
+                                                        type="number"
+                                                        step="any"
+                                                        min={0}
+                                                        dir="ltr"
+                                                        className="form-control"
+                                                        id={key}
+                                                        value={form.data[key]}
+                                                        onChange={(e) => form.setData(key, e.target.value)}
+                                                    />
+                                                    {form.errors[key] && <div className="text-danger small mt-1">{form.errors[key]}</div>}
+                                                </div>
+                                            ))}
                                         </div>
                                     </div>
 

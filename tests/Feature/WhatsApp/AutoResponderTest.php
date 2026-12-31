@@ -297,3 +297,57 @@ it('passes the previous turns of the chat to the assistant as memory', function 
     WhatsAppAssistant::assertPrompted(fn ($prompt) => $prompt->prompt === 'كم الرسوم؟'
         && collect($prompt->agent->messages())->pluck('content')->all() === ['السلام عليكم', 'وعليكم السلام']);
 });
+
+it('sends a long code answer in a group as an explanation plus a file, registering both ids', function () {
+    $code = implode("\n", array_map(fn ($i) => "echo {$i};", range(1, 40)));
+    WhatsAppAssistant::fake(["السبب: متغير غير معرّف.\n\n```php\n{$code}\n```\n\nشغّل الملف."]);
+
+    receive(groupRecord('GC1', '@963900000000 عندي خطأ', ['mentionedJid' => [BOT]]));
+    app(WhatsAppAutoReplyService::class)->processConversation(scheduledKeys()[0]);
+
+    Http::assertSent(fn (Request $r) => str_contains($r->url(), '/message/sendText/support')
+        && str_contains($r['text'], 'solution.php') && str_contains($r['text'], 'شغّل الملف') && ! str_contains($r['text'], 'echo 1;')
+        && isset($r['quoted']));
+    Http::assertSent(fn (Request $r) => str_contains($r->url(), '/message/sendMedia/support')
+        && $r['mediatype'] === 'document' && $r['fileName'] === 'solution.php' && base64_decode($r['media']) === $code."\n"
+        && $r['number'] === GROUP);
+
+    $file = WhatsAppMessage::where('type', WhatsAppMessage::TYPE_DOCUMENT)->sole();
+    expect($file->body)->toBe('solution.php')
+        ->and($file->status)->toBe(WhatsAppMessage::STATUS_SENT)
+        ->and(app(SentMessageRegistry::class)->wasSentByApi($file->meta_message_id))->toBeTrue();
+});
+
+it('searches knowledge with the member\'s previous question for follow-ups', function () {
+    WhatsAppAssistant::fake(['جواب', 'جواب 2']);
+    $searched = [];
+    $this->mock(App\Services\BotKnowledge\KnowledgeRetriever::class, function ($mock) use (&$searched) {
+        $mock->shouldReceive('retrieve')->andReturnUsing(function ($q) use (&$searched) {
+            $searched[] = $q;
+
+            return collect();
+        });
+        $mock->shouldReceive('formatForPrompt')->andReturn('');
+    });
+
+    receive(groupRecord('GF1', '@963900000000 كيف أعمل migration في Laravel؟', ['mentionedJid' => [BOT]]));
+    app(WhatsAppAutoReplyService::class)->processConversation(scheduledKeys()[0]);
+    Illuminate\Support\Facades\Cache::flush();
+    receive(groupRecord('GF2', '@963900000000 وفي الإصدار 11؟', ['mentionedJid' => [BOT]]));
+    app(WhatsAppAutoReplyService::class)->processConversation(scheduledKeys()[0]);
+
+    expect(end($searched))->toContain('migration في Laravel')->toContain('وفي الإصدار 11؟');
+});
+
+it('logs each real AI reply for the stats page', function () {
+    WhatsAppAssistant::fake(['جواب']);
+
+    receive(textRecord('ST1', CUSTOMER, 'كم الرسوم؟'));
+    app(WhatsAppAutoReplyService::class)->processConversation(scheduledKeys()[0]);
+
+    $run = App\Models\WhatsAppBotRun::sole();
+    expect($run->outcome)->toBe('answered')
+        ->and($run->mode)->toBe('customer')
+        ->and($run->question)->toBe('كم الرسوم؟')
+        ->and($run->message_id)->toBe(WhatsAppMessage::firstWhere('meta_message_id', 'ST1')->id);
+});

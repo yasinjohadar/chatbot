@@ -7,7 +7,8 @@ use Tests\TestCase;
 uses(TestCase::class);
 
 it('writes and reads panel config file', function () {
-    $path = config_path('ai-panel.php');
+    // Shared, persistent location (Docker volume) — see AiPanelConfigService::panelFilePath().
+    $path = storage_path('app/ai-panel.php');
     $backup = null;
 
     if (File::exists($path)) {

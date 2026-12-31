@@ -4,11 +4,13 @@ namespace App\Services\WhatsApp\AutoReply;
 
 use App\Jobs\ProcessWhatsAppAutoReplyJob;
 use App\Models\EvolutionInstance;
+use App\Models\WhatsAppBotRun;
 use App\Models\WhatsAppChat;
 use App\Models\WhatsAppMessage;
 use App\Services\WhatsApp\AutoResponder\AssistantRunner;
 use App\Services\WhatsApp\AutoResponder\AutoResponderSender;
 use App\Services\WhatsApp\AutoResponder\BotIdentity;
+use App\Services\WhatsApp\AutoResponder\BotRunRecorder;
 use App\Services\WhatsApp\AutoResponder\InboundMedia;
 use App\Services\WhatsApp\WhatsAppSettingsService;
 use Illuminate\Support\Collection;
@@ -36,9 +38,17 @@ class WhatsAppAutoReplyService
 
     private const MEDIA_ONLY_REPLY = 'شكراً لرسالتك، أرسل سؤالك كتابةً من فضلك حتى نتمكن من مساعدتك.';
 
+    private const UNSUPPORTED_FILE_REPLY = 'لا أستطيع قراءة هذا النوع من الملفات. أرسل الكود أو الخطأ كنص، أو الملف بصيغة PDF أو نصية (مثل .txt أو .php أو .log).';
+
+    /** Question assumed when a file is sent without a caption. */
+    private const FILE_ONLY_QUESTION = 'ما المشكلة في هذا الملف (الكود أو الخطأ)، وكيف أصلحها؟';
+
     public function __construct(
         private WhatsAppSettingsService $settingsService,
         private WhatsAppAutoReplyHumanizer $humanizer,
+        private WhatsAppReplyComposer $composer,
+        private BotRunRecorder $runs,
+        private ConversationOpener $opener,
         private AssistantRunner $assistant,
         private AutoResponderSender $sender,
         private BotIdentity $bot,
@@ -121,33 +131,96 @@ class WhatsAppAutoReplyService
             sleep($initialDelay);
         }
 
-        $replyText = $this->composeReply($chat, $messages, $settings, $instance);
+        // Private chats: welcome / menu may fully answer a greeting or "0".
+        if (! $chat->is_group && $this->openConversation($chat, $messages, $settings, $instance)) {
+            $this->startCooldown($conversationKey, $settings);
+
+            return;
+        }
+
+        [$replyText, $run] = $this->composeReply($chat, $messages, $settings, $instance);
         if ($replyText === null) {
             return;
         }
 
-        $chunks = $this->humanizer->splitIntoChunks(
+        $parts = $this->composer->compose(
             $replyText,
-            (int) ($settings['auto_reply_chunk_max_chars'] ?? 350),
-            (int) ($settings['auto_reply_max_chunks'] ?? 3),
+            (int) ($settings['auto_reply_chunk_max_chars'] ?? 1500),
+            (int) ($settings['auto_reply_max_chunks'] ?? 6),
+            (int) ($settings['auto_reply_code_file_min_lines'] ?? 25),
         );
         $typingMs = $this->humanizer->typingDelayMs((int) ($settings['auto_reply_typing_duration'] ?? 3));
 
-        foreach ($chunks as $i => $chunk) {
+        foreach ($parts as $i => $part) {
             $this->sender->typing($instance, $chat, $typingMs);
             // In groups, only the first part quotes the question and mentions the asker.
-            $this->sender->sendText($instance, $chat, $chunk, $i === 0 ? $last : null);
+            $part->isDocument()
+                ? $this->sender->sendDocument($instance, $chat, (string) $part->fileName, $part->text, $last, $run?->id)
+                : $this->sender->sendText($instance, $chat, $part->text, $i === 0 ? $last : null, botRunId: $run?->id);
         }
 
-        Cache::put(self::COOLDOWN_PREFIX.$conversationKey, 1, now()->addSeconds(max(1, (int) ($settings['auto_reply_contact_cooldown'] ?? 45))));
+        $this->startCooldown($conversationKey, $settings);
 
-        Log::channel('whatsapp')->info('AutoReply: sent', ['conversation' => $conversationKey, 'chunks' => count($chunks), 'group' => $chat->is_group]);
+        Log::channel('whatsapp')->info('AutoReply: sent', ['conversation' => $conversationKey, 'parts' => count($parts), 'group' => $chat->is_group]);
+    }
+
+    /** The handoff message; outside working hours it says when the team is back. */
+    public static function handoffMessage(array $settings): ?string
+    {
+        if (($settings['auto_reply_hours_enabled'] ?? false)) {
+            $hours = BusinessHours::fromSettings($settings);
+            if (! $hours->isOpen()) {
+                $next = $hours->describeNextOpening() ?? 'في أقرب وقت';
+
+                return trim(str_replace('{next_opening}', $next, (string) ($settings['auto_reply_offhours_message'] ?? ''))) ?: null;
+            }
+        }
+
+        return trim((string) ($settings['auto_reply_handoff_message'] ?? '')) ?: null;
+    }
+
+    private function startCooldown(string $conversationKey, array $settings): void
+    {
+        Cache::put(self::COOLDOWN_PREFIX.$conversationKey, 1, now()->addSeconds(max(1, (int) ($settings['auto_reply_contact_cooldown'] ?? 45))));
+    }
+
+    /**
+     * Welcome on a new conversation and the numbered menu. Returns true when nothing is left
+     * to answer (a bare greeting after the welcome, or a request to see the menu).
+     *
+     * @param  Collection<int, WhatsAppMessage>  $messages
+     */
+    private function openConversation(WhatsAppChat $chat, Collection $messages, array $settings, string $instance): bool
+    {
+        $text = $messages->pluck('body')->map(fn ($b) => trim((string) $b))->filter()->implode("\n");
+        $typingMs = $this->humanizer->typingDelayMs((int) ($settings['auto_reply_typing_duration'] ?? 3));
+
+        if ($this->opener->asksForMenu($text, $settings)) {
+            $this->sender->typing($instance, $chat, $typingMs);
+            $this->sender->sendText($instance, $chat, $this->opener->menuText($settings));
+
+            return true;
+        }
+
+        if (! ($settings['auto_reply_welcome_enabled'] ?? false)
+            || ! $this->opener->isNewConversation($chat, $messages, (int) ($settings['auto_reply_welcome_after_days'] ?? 30))) {
+            return false;
+        }
+
+        $welcome = $this->opener->welcomeText($settings);
+        if ($welcome !== '') {
+            $this->sender->typing($instance, $chat, $typingMs);
+            $this->sender->sendText($instance, $chat, $welcome);
+        }
+
+        return $this->opener->isOnlyGreeting($text);
     }
 
     /**
      * @param  Collection<int, WhatsAppMessage>  $messages
+     * @return array{0: ?string, 1: ?WhatsAppBotRun} the text to send (null = stay silent) and the logged AI run
      */
-    private function composeReply(WhatsAppChat $chat, Collection $messages, array $settings, string $instance): ?string
+    private function composeReply(WhatsAppChat $chat, Collection $messages, array $settings, string $instance): array
     {
         $fallback = trim((string) ($settings['auto_reply_message'] ?? '')) ?: 'شكراً لك، تم استلام رسالتك. سنرد عليك قريباً.';
         $useAi = (bool) ($settings['auto_reply_use_ai'] ?? false);
@@ -159,31 +232,39 @@ class WhatsAppAutoReplyService
 
         if ($question === '' && $attachments === []) {
             // Media we could not understand: politely ask for text in private chats; stay silent in groups.
-            return $chat->is_group ? null : self::MEDIA_ONLY_REPLY;
+            $unsupportedFile = $messages->contains(fn (WhatsAppMessage $m) => $m->type === WhatsAppMessage::TYPE_DOCUMENT);
+
+            return [$chat->is_group ? null : ($unsupportedFile ? self::UNSUPPORTED_FILE_REPLY : self::MEDIA_ONLY_REPLY), null];
         }
 
         if (! $useAi) {
-            return $chat->is_group ? null : $fallback;
+            return [$chat->is_group ? null : $fallback, null];
         }
 
         if ($question === '') {
             $question = 'أرسل المستخدم صورة بدون تعليق. صف ما فيها باختصار إن كان له علاقة بخدماتنا أو بسؤال تقني، واسأله كيف يمكنك المساعدة.';
         }
 
+        // A bare number answers the menu: ask about that topic.
+        if (! $chat->is_group && ($choice = $this->opener->menuChoice($question, $settings)) !== null) {
+            $question = $choice;
+        }
+
         $mode = $chat->is_group ? AssistantRunner::MODE_TECHNICAL : AssistantRunner::MODE_CUSTOMER;
         $question = $chat->is_group ? $this->withoutBotMention($question) : $question;
-        $reply = $this->assistant->reply($mode, $question, $this->history($chat, $messages, $settings), $settings, $chat, $attachments);
+        $reply = $this->assistant->reply($mode, $question, $this->history($chat, $messages, $settings), $settings, $chat, $attachments, $this->previousQuestion($chat, $messages));
+        $run = $this->runs->record($chat, $messages->last(), $mode, $question, $reply);
 
         if ($reply->text !== null) {
-            return $reply->text;
+            return [$reply->text, $run];
         }
 
         if ($reply->handoffRequested()) {
-            return (string) ($settings['auto_reply_handoff_message'] ?? $fallback);
+            return [self::handoffMessage($settings) ?? $fallback, $run];
         }
 
         // AI failure: a generic acknowledgement in private chats, silence in groups.
-        return $chat->is_group ? null : $fallback;
+        return [$chat->is_group ? null : $fallback, $run];
     }
 
     /**
@@ -196,6 +277,7 @@ class WhatsAppAutoReplyService
     private function understand(Collection $messages, array $settings, string $instance): array
     {
         $texts = [];
+        $files = [];
         $attachments = [];
 
         foreach ($messages as $message) {
@@ -207,6 +289,19 @@ class WhatsAppAutoReplyService
                 if ($image = $this->media->imageAttachment($message, $instance)) {
                     $attachments[] = $image;
                 }
+            } elseif ($message->type === WhatsAppMessage::TYPE_DOCUMENT && ($settings['auto_reply_files_enabled'] ?? true)) {
+                // A caption that only mentions the bot is not a question.
+                $body = trim(preg_replace('/@\d{6,}/u', '', $body) ?? $body);
+                $file = $this->media->document($message, $instance);
+                if ($file['kind'] === 'text') {
+                    $files[] = $file['text'];
+                } elseif ($file['kind'] === 'pdf') {
+                    $attachments[] = $file['attachment'];
+                    $files[] = '📎 أرسل المستخدم ملف PDF مرفقاً: '.$file['name'];
+                } elseif ($body !== '') {
+                    // A question came with a file we cannot read: let the assistant say so.
+                    $files[] = '📎 أرسل المستخدم ملفاً لا يمكن قراءته ('.$file['name'].'). اطلب منه إرسال محتواه كنص أو بصيغة PDF.';
+                }
             }
 
             if ($body !== '') {
@@ -214,7 +309,12 @@ class WhatsAppAutoReplyService
             }
         }
 
-        return [implode("\n", $texts), $attachments];
+        // A file sent without a caption: assume "what is wrong and how do I fix it?".
+        if ($files !== [] && $texts === []) {
+            $texts[] = self::FILE_ONLY_QUESTION;
+        }
+
+        return [implode("\n", [...$texts, ...$files]), $attachments];
     }
 
     /**
@@ -240,7 +340,9 @@ class WhatsAppAutoReplyService
             ->reverse()
             ->map(function (WhatsAppMessage $m) use ($chat) {
                 if ($m->direction === WhatsAppMessage::DIRECTION_OUTBOUND) {
-                    return new AssistantMessage((string) $m->body);
+                    return new AssistantMessage($m->type === WhatsAppMessage::TYPE_DOCUMENT
+                        ? '(أُرسل الملف '.$m->body.')'
+                        : (string) $m->body);
                 }
 
                 // Groups: keep who said what.
@@ -248,6 +350,27 @@ class WhatsAppAutoReplyService
             })
             ->values()
             ->all();
+    }
+
+    /**
+     * The asker's previous text message in this chat (in groups: from the same member), so a
+     * follow-up like "and in Laravel 11?" is searched together with what it follows up on.
+     *
+     * @param  Collection<int, WhatsAppMessage>  $current
+     */
+    private function previousQuestion(WhatsAppChat $chat, Collection $current): ?string
+    {
+        $previous = WhatsAppMessage::query()
+            ->where('chat_id', $chat->id)
+            ->where('id', '<', $current->first()->id)
+            ->where('direction', WhatsAppMessage::DIRECTION_INBOUND)
+            ->when($chat->is_group, fn ($q) => $q->where('sender_jid', $current->last()->sender_jid))
+            ->whereNotNull('body')
+            ->where('body', '!=', '')
+            ->latest('id')
+            ->value('body');
+
+        return $previous === null ? null : ($chat->is_group ? $this->withoutBotMention((string) $previous) : (string) $previous);
     }
 
     private function withoutBotMention(string $text): string
@@ -289,7 +412,16 @@ class WhatsAppAutoReplyService
         }
 
         if (! $chat->is_group) {
-            return ($settings['auto_reply_private_enabled'] ?? true) ? true : $skip('private replies disabled');
+            if (! ($settings['auto_reply_private_enabled'] ?? true)) {
+                return $skip('private replies disabled');
+            }
+            // "Staff during working hours, bot outside them."
+            if (($settings['auto_reply_hours_enabled'] ?? false) && ($settings['auto_reply_hours_mode'] ?? 'always') === 'outside_only'
+                && BusinessHours::fromSettings($settings)->isOpen()) {
+                return $skip('working hours: staff answer private chats');
+            }
+
+            return true;
         }
 
         if (! ($settings['auto_reply_groups_enabled'] ?? false)) {

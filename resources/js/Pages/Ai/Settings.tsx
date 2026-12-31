@@ -69,7 +69,7 @@ export default function Settings({ settings, providers, providerLabels, capabili
                 breadcrumbs={[{ label: 'لوحة التحكم', to: 'admin.dashboard' }, { label: 'الذكاء الاصطناعي' }, { label: 'الإعدادات' }]}
                 subtitle={
                     <>
-                        تُحفظ الإعدادات في <code>config/ai-panel.php</code> (وليس في ملف <code>.env</code>)
+                        تُحفظ الإعدادات في <code>storage/app/ai-panel.php</code> (وليس في ملف <code>.env</code>)
                     </>
                 }
                 actions={
@@ -82,7 +82,7 @@ export default function Settings({ settings, providers, providerLabels, capabili
             {!panelExists && (
                 <div className="alert alert-info mb-4">
                     <i className="ri-information-line me-1" />
-                    سيتم إنشاء ملف <code>config/ai-panel.php</code> عند أول حفظ.
+                    سيتم إنشاء ملف <code>storage/app/ai-panel.php</code> عند أول حفظ.
                 </div>
             )}
 

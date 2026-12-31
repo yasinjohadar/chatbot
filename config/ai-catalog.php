@@ -12,6 +12,13 @@ return [
         ['name' => 'gpt-4o-mini-tts', 'model_key' => 'gpt-4o-mini-tts', 'capabilities' => ['audio']],
     ],
     'anthropic' => [
+        // prices: USD per 1M tokens (Anthropic list prices; cache write = 5-minute cache).
+        ['name' => 'Claude Opus 5.5', 'model_key' => 'claude-opus-5-5', 'capabilities' => ['text', 'chat', 'structured'],
+            'prices' => ['price_input' => 4.0, 'price_output' => 20.0, 'price_cache_read' => 0.20, 'price_cache_write' => 5.0]],
+        ['name' => 'Claude Sonnet 5.5', 'model_key' => 'claude-sonnet-5-5', 'capabilities' => ['text', 'chat', 'structured'],
+            'prices' => ['price_input' => 2.0, 'price_output' => 10.0, 'price_cache_read' => 0.10, 'price_cache_write' => 2.5]],
+        ['name' => 'Claude Haiku 5.5', 'model_key' => 'claude-haiku-5-5', 'capabilities' => ['text', 'chat', 'structured'],
+            'prices' => ['price_input' => 0.10, 'price_output' => 0.50, 'price_cache_read' => 0.01, 'price_cache_write' => 0.125]],
         ['name' => 'Claude Sonnet 4', 'model_key' => 'claude-sonnet-4-20250514', 'capabilities' => ['text', 'chat', 'structured']],
         ['name' => 'Claude Haiku 3.5', 'model_key' => 'claude-3-5-haiku-20241022', 'capabilities' => ['text', 'chat']],
     ],

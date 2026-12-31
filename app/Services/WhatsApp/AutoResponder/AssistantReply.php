@@ -3,6 +3,7 @@
 namespace App\Services\WhatsApp\AutoResponder;
 
 use App\Ai\Tools\ToolActivity;
+use Laravel\Ai\Responses\Data\Usage;
 
 final class AssistantReply
 {
@@ -11,6 +12,10 @@ final class AssistantReply
         public ToolActivity $activity,
         public string $webMode,
         public ?string $error = null,
+        public ?string $provider = null,
+        public ?string $model = null,
+        public ?Usage $usage = null,
+        public int $durationMs = 0,
     ) {}
 
     public function handoffRequested(): bool
@@ -27,6 +32,8 @@ final class AssistantReply
             'handoff' => $this->handoffRequested(),
             'web_mode' => $this->webMode,
             'error' => $this->error,
+            'provider' => $this->provider,
+            'model' => $this->model,
         ];
     }
 }

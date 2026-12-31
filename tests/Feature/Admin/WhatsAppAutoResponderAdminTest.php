@@ -111,3 +111,80 @@ it('saves the audience of a knowledge source', function () {
 
     expect(App\Models\BotKnowledgeSource::first()->audience)->toBe('technical');
 });
+
+function fakeAiPanel(array $registry, array $providers = []): void
+{
+    test()->partialMock(App\Services\Ai\AiPanelConfigService::class, function ($mock) use ($registry, $providers) {
+        $mock->shouldReceive('readPanel')->andReturn(['registry' => $registry, 'providers' => $providers]);
+    });
+}
+
+it('lists the active chat models as reply model choices, flagging missing keys', function () {
+    fakeAiPanel([
+        ['id' => 'claude', 'name' => 'Claude Sonnet 5.5', 'provider' => 'anthropic', 'model_key' => 'claude-sonnet-5-5', 'capabilities' => ['text', 'chat'], 'is_active' => true],
+        ['id' => 'gemini', 'name' => 'Gemini', 'provider' => 'gemini', 'model_key' => 'gemini-2.0-flash', 'capabilities' => ['chat'], 'is_active' => true],
+        ['id' => 'off', 'name' => 'Off', 'provider' => 'openai', 'model_key' => 'gpt-4o', 'capabilities' => ['chat'], 'is_active' => false],
+        ['id' => 'img', 'name' => 'Image', 'provider' => 'openai', 'model_key' => 'gpt-image-1', 'capabilities' => ['image'], 'is_active' => true],
+    ], ['anthropic' => ['driver' => 'anthropic', 'key' => 'sk-ant-test']]);
+    app(WhatsAppSettingsService::class)->updateSettings(['auto_reply_ai_model_id' => 'deleted-model']);
+
+    $this->actingAs($this->admin)->get(route('admin.whatsapp-settings.index'))
+        ->assertInertia(fn (Assert $page) => $page->component('WhatsApp/Settings')
+            ->has('replyModels', 2)
+            ->where('replyModels.0.id', 'claude')
+            ->where('replyModels.0.provider_label', 'Anthropic')
+            ->where('replyModels.0.has_key', true)
+            ->where('replyModels.1.has_key', false)
+            ->has('defaultReplyModel.model_key')
+            ->where('selectedReplyModelMissing', true));
+});
+
+it('saves the chosen reply model and rejects unknown or disabled ones', function () {
+    fakeAiPanel([
+        ['id' => 'claude', 'name' => 'Claude', 'provider' => 'anthropic', 'model_key' => 'claude-sonnet-5-5', 'capabilities' => ['chat'], 'is_active' => true],
+        ['id' => 'off', 'name' => 'Off', 'provider' => 'openai', 'model_key' => 'gpt-4o', 'capabilities' => ['chat'], 'is_active' => false],
+    ]);
+    $service = app(WhatsAppSettingsService::class);
+
+    $this->actingAs($this->admin)->post(route('admin.whatsapp-settings.update'), ['auto_reply_ai_model_id' => 'claude'])->assertSessionHasNoErrors();
+    expect($service->getSettings()['auto_reply_ai_model_id'])->toBe('claude');
+
+    foreach (['off', 'missing'] as $bad) {
+        $this->actingAs($this->admin)->post(route('admin.whatsapp-settings.update'), ['auto_reply_ai_model_id' => $bad])->assertSessionHasErrors('auto_reply_ai_model_id');
+    }
+    expect($service->getSettings()['auto_reply_ai_model_id'])->toBe('claude');
+
+    $this->actingAs($this->admin)->post(route('admin.whatsapp-settings.update'), ['auto_reply_ai_model_id' => ''])->assertSessionHasNoErrors();
+    expect($service->getSettings()['auto_reply_ai_model_id'])->toBe('');
+});
+
+it('previews a test reply as the messages and files that would be sent', function () {
+    $code = implode("\n", range(1, 30));
+    WhatsAppAssistant::fake(["الحل:\n\n```js\n{$code}\n```"]);
+
+    $this->actingAs($this->admin)
+        ->postJson(route('admin.whatsapp-settings.test-reply'), ['question' => 'سؤال', 'mode' => 'technical'])
+        ->assertOk()
+        ->assertJsonPath('parts.0.type', 'text')
+        ->assertJsonPath('parts.1.type', 'document')
+        ->assertJsonPath('parts.1.file_name', 'solution.js');
+});
+
+it('validates the code-file threshold and the technical effort', function () {
+    $this->actingAs($this->admin)->post(route('admin.whatsapp-settings.update'), ['auto_reply_code_file_min_lines' => 2, 'auto_reply_tech_effort' => 'max'])
+        ->assertSessionHasErrors(['auto_reply_code_file_min_lines', 'auto_reply_tech_effort']);
+
+    $this->actingAs($this->admin)->post(route('admin.whatsapp-settings.update'), ['auto_reply_code_file_min_lines' => 40, 'auto_reply_tech_effort' => 'medium'])
+        ->assertSessionHasNoErrors();
+
+    $settings = app(WhatsAppSettingsService::class)->getAutoReplySettings();
+    expect($settings['auto_reply_code_file_min_lines'])->toBe(40)->and($settings['auto_reply_tech_effort'])->toBe('medium');
+});
+
+it('does not count test replies in the bot stats', function () {
+    WhatsAppAssistant::fake(['جواب']);
+
+    $this->actingAs($this->admin)->postJson(route('admin.whatsapp-settings.test-reply'), ['question' => 'سؤال', 'mode' => 'customer'])->assertOk();
+
+    expect(App\Models\WhatsAppBotRun::count())->toBe(0);
+});

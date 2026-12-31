@@ -43,6 +43,8 @@ class AiModelConfigController extends Controller
                 'capabilities' => array_values($m['capabilities'] ?? []),
                 'is_default' => array_values($m['is_default'] ?? []),
                 'is_active' => (bool) ($m['is_active'] ?? true),
+                'price_input' => $m['price_input'] ?? null,
+                'price_output' => $m['price_output'] ?? null,
             ])->values(),
             'providerLabels' => (object) $providerLabels,
             'capabilityLabels' => (object) $capabilityLabels,
@@ -103,6 +105,7 @@ class AiModelConfigController extends Controller
                 'capabilities' => array_values($entry['capabilities'] ?? []),
                 'is_default' => array_values($entry['is_default'] ?? []),
                 'is_active' => (bool) ($entry['is_active'] ?? true),
+                ...array_map(fn ($f) => $entry[$f] ?? null, array_combine(AiPanelConfigService::PRICE_FIELDS, AiPanelConfigService::PRICE_FIELDS)),
             ],
         ]));
     }
@@ -209,6 +212,10 @@ class AiModelConfigController extends Controller
             'is_default' => 'nullable|array',
             'is_default.*' => 'in:'.implode(',', $capabilities),
             'is_active' => 'boolean',
+            'price_input' => 'nullable|numeric|min:0|max:100000',
+            'price_output' => 'nullable|numeric|min:0|max:100000',
+            'price_cache_read' => 'nullable|numeric|min:0|max:100000',
+            'price_cache_write' => 'nullable|numeric|min:0|max:100000',
         ], [
             'name.required' => 'اسم الموديل مطلوب.',
             'model_key.required' => 'معرّف الموديل عند المزود مطلوب.',

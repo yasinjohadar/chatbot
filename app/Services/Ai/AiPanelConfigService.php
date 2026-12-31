@@ -13,7 +13,27 @@ class AiPanelConfigService
 
     public function panelPath(): string
     {
-        return config_path('ai-panel.php');
+        return self::panelFilePath();
+    }
+
+    /**
+     * Admin-managed AI config (keys, models) lives under storage/ so it is shared by the
+     * web, Horizon and scheduler containers and survives redeploys (persistent volume).
+     * A legacy config/ai-panel.php is copied over once so existing installs keep their keys.
+     */
+    public static function panelFilePath(): string
+    {
+        $path = storage_path('app/ai-panel.php');
+
+        if (! is_file($path)) {
+            $legacy = config_path('ai-panel.php');
+            if (is_file($legacy)) {
+                @mkdir(dirname($path), 0775, true);
+                @copy($legacy, $path);
+            }
+        }
+
+        return $path;
     }
 
     public function panelExists(): bool
@@ -157,6 +177,7 @@ class AiPanelConfigService
             'capabilities' => array_values($data['capabilities'] ?? []),
             'is_default' => array_values($data['is_default'] ?? []),
             'is_active' => (bool) ($data['is_active'] ?? true),
+            ...self::priceFields($data),
         ];
 
         $registry = $this->upsertRegistryEntry($registry, $entry);
@@ -187,6 +208,7 @@ class AiPanelConfigService
                 'capabilities' => array_values($data['capabilities'] ?? []),
                 'is_default' => array_values($data['is_default'] ?? []),
                 'is_active' => (bool) ($data['is_active'] ?? true),
+                ...self::priceFields($data),
             ];
             $found = true;
             break;
@@ -226,10 +248,27 @@ class AiPanelConfigService
                 'model_key' => $modelKey,
                 'capabilities' => $item['capabilities'] ?? [],
                 'is_active' => true,
+                ...($item['prices'] ?? []),
             ]);
         }
 
         return null;
+    }
+
+    /** Optional prices (USD per 1M tokens) kept on a registry entry, for the bot stats cost estimate. */
+    public const PRICE_FIELDS = ['price_input', 'price_output', 'price_cache_read', 'price_cache_write'];
+
+    /** @return array<string, float> only the prices that were given */
+    public static function priceFields(array $data): array
+    {
+        $prices = [];
+        foreach (self::PRICE_FIELDS as $field) {
+            if (isset($data[$field]) && $data[$field] !== '' && is_numeric($data[$field])) {
+                $prices[$field] = (float) $data[$field];
+            }
+        }
+
+        return $prices;
     }
 
     public function catalogForProvider(string $provider): array
@@ -367,6 +406,14 @@ class AiPanelConfigService
         File::put($this->panelPath(), $content);
 
         $this->invalidatePanelCaches();
+
+        // Long-running queue workers (Horizon, possibly in another container) keep the config
+        // they booted with; ask them to restart gracefully so they pick up the new keys/models.
+        try {
+            \Illuminate\Support\Facades\Artisan::call('queue:restart');
+        } catch (\Throwable) {
+            // non-fatal
+        }
     }
 
     /**

@@ -112,7 +112,7 @@ class AISettingsController extends Controller
 
             return redirect()
                 ->route('admin.ai.settings.index')
-                ->with('success', 'تم حفظ الإعدادات في ملف config/ai-panel.php بنجاح.');
+                ->with('success', 'تم حفظ إعدادات الذكاء الاصطناعي بنجاح.');
         } catch (\Exception $e) {
             Log::error('Error updating AI panel config: '.$e->getMessage());
 

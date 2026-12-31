@@ -22,3 +22,13 @@ Schedule::command('backup:cleanup-expired')
 Schedule::command('bot-knowledge:sync-due')
     ->hourly()
     ->withoutOverlapping();
+
+// One follow-up to new WhatsApp leads that went quiet (only when enabled in the settings).
+Schedule::command('whatsapp:send-lead-followups')
+    ->everyFifteenMinutes()
+    ->withoutOverlapping();
+
+// Bot stats log: keep 180 days (App\Models\WhatsAppBotRun::prunable).
+Schedule::command('model:prune', ['--model' => [\App\Models\WhatsAppBotRun::class]])
+    ->daily()
+    ->at('03:00');

@@ -3,6 +3,7 @@
 namespace App\Services\WhatsApp;
 
 use App\Models\SystemSetting;
+use App\Services\WhatsApp\AutoReply\BusinessHours;
 use Exception;
 use Illuminate\Support\Facades\Crypt;
 
@@ -32,8 +33,8 @@ class WhatsAppSettingsService
             'auto_reply_initial_delay_min' => (int) ($settings['auto_reply_initial_delay_min'] ?? 2),
             'auto_reply_initial_delay_max' => (int) ($settings['auto_reply_initial_delay_max'] ?? 5),
             'auto_reply_typing_duration' => (int) ($settings['auto_reply_typing_duration'] ?? 3),
-            'auto_reply_max_chunks' => (int) ($settings['auto_reply_max_chunks'] ?? 3),
-            'auto_reply_chunk_max_chars' => (int) ($settings['auto_reply_chunk_max_chars'] ?? 350),
+            'auto_reply_max_chunks' => (int) ($settings['auto_reply_max_chunks'] ?? 6),
+            'auto_reply_chunk_max_chars' => (int) ($settings['auto_reply_chunk_max_chars'] ?? 1500),
             'auto_reply_contact_cooldown' => (int) ($settings['auto_reply_contact_cooldown'] ?? 45),
             'auto_reply_debounce_seconds' => (int) ($settings['auto_reply_debounce_seconds'] ?? 8),
             'auto_reply_test_phone' => $settings['auto_reply_test_phone'] ?? '',
@@ -54,6 +55,9 @@ class WhatsAppSettingsService
         ];
     }
 
+    /** Reasoning depth for the technical assistant (applied to Anthropic models only). */
+    public const TECH_EFFORTS = ['default', 'low', 'medium', 'high'];
+
     /** Defaults of the professional auto-responder (private chats + groups, web search, handoff). */
     public const AUTO_RESPONDER_DEFAULTS = [
         'auto_reply_private_enabled' => 'true',
@@ -69,9 +73,31 @@ class WhatsAppSettingsService
         'auto_reply_staff_pause_minutes' => '60',
         'auto_reply_handoff_max_hours' => '24',
         'auto_reply_history_messages' => '12',
+        'auto_reply_code_file_min_lines' => '25',
+        'auto_reply_tech_effort' => 'high',
+        'auto_reply_approved_min_score' => '0.80',
         'auto_reply_voice_enabled' => 'true',
         'auto_reply_images_enabled' => 'true',
+        'auto_reply_files_enabled' => 'true',
+        // Private chats: welcome, numbered text menu, business hours (all off until the admin enables them).
+        'auto_reply_welcome_enabled' => 'false',
+        'auto_reply_welcome_message' => 'أهلاً بك 👋 أنا المساعد الآلي، أجيب عن أسئلتك مباشرة، ويمكنك طلب التحدث مع موظف في أي وقت.',
+        'auto_reply_welcome_after_days' => '30',
+        'auto_reply_menu_enabled' => 'false',
+        'auto_reply_menu_items' => '',
+        'auto_reply_hours_enabled' => 'false',
+        'auto_reply_hours' => '',
+        'auto_reply_hours_timezone' => 'Asia/Damascus',
+        'auto_reply_hours_mode' => 'always',
+        'auto_reply_offhours_message' => 'شكراً لتواصلك، فريقنا خارج الدوام الآن وسيتواصل معك {next_opening}.',
+        // One follow-up to new leads that went quiet (off until enabled).
+        'auto_reply_followup_enabled' => 'false',
+        'auto_reply_followup_days' => '3',
+        'auto_reply_followup_message' => 'مرحباً {name} 👋 هل ما زلت مهتماً بـ {interest}؟ يسعدنا الإجابة عن أي سؤال أو مساعدتك في الخطوة التالية.',
     ];
+
+    /** always = the bot answers all day; outside_only = staff answer during working hours, the bot outside them. */
+    public const HOURS_MODES = ['always', 'outside_only'];
 
     private function autoResponderSettings(array $settings): array
     {
@@ -94,6 +120,24 @@ class WhatsAppSettingsService
             'auto_reply_history_messages' => max(0, min(40, (int) $get('auto_reply_history_messages'))),
             'auto_reply_voice_enabled' => filter_var($get('auto_reply_voice_enabled'), FILTER_VALIDATE_BOOLEAN),
             'auto_reply_images_enabled' => filter_var($get('auto_reply_images_enabled'), FILTER_VALIDATE_BOOLEAN),
+            'auto_reply_files_enabled' => filter_var($get('auto_reply_files_enabled'), FILTER_VALIDATE_BOOLEAN),
+            'auto_reply_code_file_min_lines' => max(5, min(200, (int) $get('auto_reply_code_file_min_lines'))),
+            'auto_reply_approved_min_score' => max(0.5, min(0.99, (float) $get('auto_reply_approved_min_score'))),
+            'auto_reply_tech_effort' => in_array($get('auto_reply_tech_effort'), self::TECH_EFFORTS, true) ? $get('auto_reply_tech_effort') : 'high',
+            'auto_reply_welcome_enabled' => filter_var($get('auto_reply_welcome_enabled'), FILTER_VALIDATE_BOOLEAN),
+            'auto_reply_welcome_message' => (string) $get('auto_reply_welcome_message'),
+            'auto_reply_welcome_after_days' => max(1, min(365, (int) $get('auto_reply_welcome_after_days'))),
+            'auto_reply_menu_enabled' => filter_var($get('auto_reply_menu_enabled'), FILTER_VALIDATE_BOOLEAN),
+            // One item per line (commas are allowed inside an item).
+            'auto_reply_menu_items' => array_slice(array_values(array_filter(array_map('trim', preg_split('/\r?\n/', (string) $get('auto_reply_menu_items')) ?: []))), 0, 9),
+            'auto_reply_hours_enabled' => filter_var($get('auto_reply_hours_enabled'), FILTER_VALIDATE_BOOLEAN),
+            'auto_reply_hours' => BusinessHours::normalize($get('auto_reply_hours')),
+            'auto_reply_hours_timezone' => in_array($get('auto_reply_hours_timezone'), \DateTimeZone::listIdentifiers(), true) ? $get('auto_reply_hours_timezone') : 'Asia/Damascus',
+            'auto_reply_hours_mode' => in_array($get('auto_reply_hours_mode'), self::HOURS_MODES, true) ? $get('auto_reply_hours_mode') : 'always',
+            'auto_reply_offhours_message' => (string) $get('auto_reply_offhours_message'),
+            'auto_reply_followup_enabled' => filter_var($get('auto_reply_followup_enabled'), FILTER_VALIDATE_BOOLEAN),
+            'auto_reply_followup_days' => max(1, min(30, (int) $get('auto_reply_followup_days'))),
+            'auto_reply_followup_message' => (string) $get('auto_reply_followup_message'),
         ];
     }
 
@@ -140,8 +184,8 @@ class WhatsAppSettingsService
             'auto_reply_initial_delay_min' => '2',
             'auto_reply_initial_delay_max' => '5',
             'auto_reply_typing_duration' => '3',
-            'auto_reply_max_chunks' => '3',
-            'auto_reply_chunk_max_chars' => '350',
+            'auto_reply_max_chunks' => '6',
+            'auto_reply_chunk_max_chars' => '1500',
             'auto_reply_contact_cooldown' => '45',
             'auto_reply_debounce_seconds' => '8',
             'auto_reply_test_phone' => '',

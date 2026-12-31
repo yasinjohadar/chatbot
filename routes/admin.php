@@ -1,26 +1,26 @@
 <?php
 
-use Illuminate\Support\Facades\Route;
-use App\Http\Controllers\Admin\AppStorageController;
 use App\Http\Controllers\Admin\AppStorageAnalyticsController;
+use App\Http\Controllers\Admin\AppStorageController;
 use App\Http\Controllers\Admin\BackupController;
 use App\Http\Controllers\Admin\BackupScheduleController;
-use App\Http\Controllers\Admin\StorageDiskMappingController;
-use App\Http\Controllers\Admin\WhatsAppSettingsController;
-use App\Http\Controllers\Admin\WhatsAppMessageController;
-use App\Http\Controllers\Admin\EvolutionInstanceController;
-use App\Http\Controllers\Admin\EvolutionSettingsController;
-use App\Http\Controllers\Admin\EvolutionSendController;
-use App\Http\Controllers\Admin\EvolutionWebhookAdminController;
-use App\Http\Controllers\Admin\UserController;
-use App\Http\Controllers\Admin\RoleController;
-use App\Http\Controllers\Admin\SiteSettingController;
 use App\Http\Controllers\Admin\BackupSettingsController;
-use App\Http\Controllers\Admin\StorageSettingsController;
-use App\Http\Controllers\Admin\StorageMigrationController;
+use App\Http\Controllers\Admin\DashboardController;
+use App\Http\Controllers\Admin\EvolutionInstanceController;
+use App\Http\Controllers\Admin\EvolutionSendController;
+use App\Http\Controllers\Admin\EvolutionSettingsController;
+use App\Http\Controllers\Admin\EvolutionWebhookAdminController;
 use App\Http\Controllers\Admin\MediaController;
 use App\Http\Controllers\Admin\MediaMonitoringController;
-use App\Http\Controllers\Admin\DashboardController;
+use App\Http\Controllers\Admin\RoleController;
+use App\Http\Controllers\Admin\SiteSettingController;
+use App\Http\Controllers\Admin\StorageDiskMappingController;
+use App\Http\Controllers\Admin\StorageMigrationController;
+use App\Http\Controllers\Admin\StorageSettingsController;
+use App\Http\Controllers\Admin\UserController;
+use App\Http\Controllers\Admin\WhatsAppMessageController;
+use App\Http\Controllers\Admin\WhatsAppSettingsController;
+use Illuminate\Support\Facades\Route;
 
 /*
 |--------------------------------------------------------------------------
@@ -173,14 +173,12 @@ Route::middleware(['auth', 'check.user.active'])->prefix('admin')->name('admin.'
         Route::delete('/{mapping}', [StorageDiskMappingController::class, 'destroy'])->name('destroy');
     });
 
-
-
     Route::prefix('ai')->name('ai.')->group(function () {
         // Content
         Route::post('content/summarize', [\App\Http\Controllers\Admin\AIContentController::class, 'summarize'])->name('content.summarize');
         Route::post('content/improve', [\App\Http\Controllers\Admin\AIContentController::class, 'improve'])->name('content.improve');
         Route::post('content/grammar-check', [\App\Http\Controllers\Admin\AIContentController::class, 'grammarCheck'])->name('content.grammar-check');
-        
+
         // Settings & models (config/ai-panel.php)
         Route::get('settings', [\App\Http\Controllers\Admin\AISettingsController::class, 'index'])->name('settings.index');
         Route::put('settings', [\App\Http\Controllers\Admin\AISettingsController::class, 'update'])->name('settings.update');
@@ -214,6 +212,31 @@ Route::middleware(['auth', 'check.user.active'])->prefix('admin')->name('admin.'
             Route::post('/{chat}/messages', [\App\Http\Controllers\Admin\WhatsAppChatController::class, 'send'])->name('send');
             Route::post('/{chat}/resume', [\App\Http\Controllers\Admin\WhatsAppChatController::class, 'resume'])->name('resume');
             Route::post('/{chat}/pause', [\App\Http\Controllers\Admin\WhatsAppChatController::class, 'pause'])->name('pause');
+        });
+
+    // Bot stats (failures, cost per model, workload)
+    Route::get('whatsapp-stats', [\App\Http\Controllers\Admin\WhatsAppStatsController::class, 'index'])
+        ->middleware(['role:admin'])
+        ->name('whatsapp-stats.index');
+
+    // Leads from private chats (interest saved by the bot)
+    Route::prefix('whatsapp-leads')
+        ->middleware(['role:admin'])
+        ->name('whatsapp-leads.')
+        ->group(function () {
+            Route::get('/', [\App\Http\Controllers\Admin\WhatsAppLeadController::class, 'index'])->name('index');
+            Route::get('/export', [\App\Http\Controllers\Admin\WhatsAppLeadController::class, 'export'])->name('export');
+            Route::patch('/{lead}', [\App\Http\Controllers\Admin\WhatsAppLeadController::class, 'update'])->name('update');
+        });
+
+    // Review of bot replies (student ratings, failures) -> approved answers
+    Route::prefix('whatsapp-review')
+        ->middleware(['role:admin'])
+        ->name('whatsapp-review.')
+        ->group(function () {
+            Route::get('/', [\App\Http\Controllers\Admin\WhatsAppReviewController::class, 'index'])->name('index');
+            Route::post('/{run}/correct', [\App\Http\Controllers\Admin\WhatsAppReviewController::class, 'correct'])->name('correct');
+            Route::post('/{run}/mark', [\App\Http\Controllers\Admin\WhatsAppReviewController::class, 'mark'])->name('mark');
         });
 
     // WhatsApp Messages Routes
@@ -282,6 +305,9 @@ Route::middleware(['auth', 'check.user.active'])->prefix('admin')->name('admin.'
             Route::post('topics/{topic}/toggle-active', [\App\Http\Controllers\Admin\BotTopicController::class, 'toggleActive'])->name('topics.toggle-active');
 
             Route::resource('marketing-facts', \App\Http\Controllers\Admin\BotMarketingFactController::class)->except(['show']);
+            Route::resource('approved-answers', \App\Http\Controllers\Admin\BotApprovedAnswerController::class)->except(['show']);
+            Route::post('approved-answers/{approvedAnswer}/toggle-active', [\App\Http\Controllers\Admin\BotApprovedAnswerController::class, 'toggleActive'])->name('approved-answers.toggle-active');
+            Route::post('approved-answers/{approvedAnswer}/reindex', [\App\Http\Controllers\Admin\BotApprovedAnswerController::class, 'reindex'])->name('approved-answers.reindex');
             Route::post('marketing-facts/{marketingFact}/toggle-active', [\App\Http\Controllers\Admin\BotMarketingFactController::class, 'toggleActive'])->name('marketing-facts.toggle-active');
 
             Route::resource('documents', \App\Http\Controllers\Admin\BotKnowledgeDocumentController::class)->except(['show', 'edit', 'update']);

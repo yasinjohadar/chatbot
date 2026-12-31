@@ -107,6 +107,14 @@ return [
         'password' => env('ADMIN_PASSWORD', '123456789'),
     ],
 
+    // Demo account pre-filled on the login page (see App\Support\DemoLogin).
+    // On by default only when APP_ENV=local; always off in production.
+    'demo_login' => [
+        'enabled' => env('LOGIN_DEMO_AUTOFILL', env('APP_ENV') === 'local'),
+        'email' => env('LOGIN_DEMO_EMAIL', 'demo@chatbot.test'),
+        'password' => env('LOGIN_DEMO_PASSWORD', 'Demo-Chat-2026'),
+    ],
+
     'previous_keys' => [
         ...array_filter(
             explode(',', env('APP_PREVIOUS_KEYS', ''))

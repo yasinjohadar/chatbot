@@ -13,6 +13,12 @@ class ToolActivity
 
     public bool $handoffRequested = false;
 
+    /** Knowledge chunks found: retrieved up front for the prompt + returned by the search tool. */
+    public int $knowledgeHits = 0;
+
+    /** @var int[] team-approved answers given to the model for this reply */
+    public array $approvedAnswerIds = [];
+
     public function record(string $tool, string $input, array $sources = []): void
     {
         $this->calls[] = ['tool' => $tool, 'input' => $input, 'sources' => array_values(array_unique($sources))];

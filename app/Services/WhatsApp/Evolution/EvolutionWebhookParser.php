@@ -133,6 +133,10 @@ class EvolutionWebhookParser
             }
 
             $message = $record['message'] ?? $record;
+            // A document sent with a caption is wrapped: documentWithCaptionMessage.message.documentMessage.
+            if (is_array($message['documentWithCaptionMessage']['message'] ?? null)) {
+                $message = $message['documentWithCaptionMessage']['message'] + $message;
+            }
             $context = $this->contextInfo($message) ?: (is_array($record['contextInfo'] ?? null) ? $record['contextInfo'] : []);
             $textBody = (string) (
                 data_get($message, 'conversation')
@@ -144,7 +148,13 @@ class EvolutionWebhookParser
             );
 
             $type = 'text';
-            if (isset($message['imageMessage'])) {
+            $reactionTargetId = null;
+            if (isset($message['reactionMessage'])) {
+                // An emoji reaction to another message (empty text = reaction removed).
+                $type = 'reaction';
+                $textBody = (string) data_get($message, 'reactionMessage.text', '');
+                $reactionTargetId = (string) data_get($message, 'reactionMessage.key.id', '');
+            } elseif (isset($message['imageMessage'])) {
                 $type = 'image';
             } elseif (isset($message['videoMessage'])) {
                 $type = 'video';
@@ -177,6 +187,7 @@ class EvolutionWebhookParser
                 quotedMessageId: is_string($context['stanzaId'] ?? null) && $context['stanzaId'] !== '' ? $context['stanzaId'] : null,
                 quotedParticipant: is_string($context['participant'] ?? null) && $context['participant'] !== '' ? $context['participant'] : null,
                 mentionedJids: $mentioned,
+                reactionTargetId: $reactionTargetId !== '' ? $reactionTargetId : null,
             );
         }
 

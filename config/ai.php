@@ -4,8 +4,10 @@ use App\Services\Ai\AiPanelConfigService;
 
 $defaults = require __DIR__.'/ai.defaults.php';
 
-$panel = is_file(__DIR__.'/ai-panel.php')
-    ? require __DIR__.'/ai-panel.php'
+// Admin-managed overrides (keys, models) — stored under storage/ (shared volume in Docker).
+$panelPath = AiPanelConfigService::panelFilePath();
+$panel = is_file($panelPath)
+    ? require $panelPath
     : [];
 
 $merged = array_replace_recursive($defaults, $panel);
