@@ -650,9 +650,9 @@ export default function Settings({ settings, hasSearchKey, replyModels, defaultR
                                         <>
                                             {textarea(
                                                 'auto_reply_customer_web_domains',
-                                                'مواقعنا الرسمية (للمحادثات الخاصة)',
+                                                'مواقع البحث للمحادثات الخاصة (مواقعكم ومواقع التوثيق)',
                                                 3,
-                                                'نطاق في كل سطر. العملاء لا يُجابون إلا من هذه المواقع؛ إن تُركت فارغة لا يبحث المجيب في الويب للعملاء.',
+                                                'نطاق في كل سطر، مثل موقعكم أو laravel.com و php.net. يبحث المجيب في هذه المواقع فقط؛ إن تُركت فارغة لا يبحث في الويب للعملاء.',
                                                 'example.com',
                                                 'ltr',
                                             )}

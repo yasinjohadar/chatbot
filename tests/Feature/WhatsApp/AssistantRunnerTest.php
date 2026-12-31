@@ -211,3 +211,11 @@ it('answers general questions by default and saves the choice', function () {
     $service->updateSettings(['auto_reply_general_knowledge_enabled' => 'false']);
     expect($service->getAutoReplySettings()['auto_reply_general_knowledge_enabled'])->toBeFalse();
 });
+
+it('checks the allowed sites before answering a programming question from memory', function () {
+    $build = fn (bool $web) => app(App\Services\WhatsApp\AutoReply\WhatsAppAutoReplyPromptBuilder::class)
+        ->buildAgentInstructions('customer', ['auto_reply_general_knowledge_enabled' => true], 'كيف أستخدم match في PHP؟', $web);
+
+    expect($build(true))->toContain('فابحث فيها عبر بحث الويب قبل أن تجيب')
+        ->and($build(false))->not->toContain('فابحث فيها عبر بحث الويب');
+});
