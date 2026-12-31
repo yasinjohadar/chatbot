@@ -191,3 +191,23 @@ it('builds a bounded retrieval query from the previous question', function () {
         ->and($builder::retrievalQuery('وفي 11؟', 'migration في Laravel'))->toBe("migration في Laravel\nوفي 11؟")
         ->and(mb_strlen($builder::retrievalQuery('س', str_repeat('ا', 2000))))->toBeLessThanOrEqual(500);
 });
+
+it('lets the model answer general questions itself, unless the admin turns that off', function () {
+    $build = fn (bool $general) => app(App\Services\WhatsApp\AutoReply\WhatsAppAutoReplyPromptBuilder::class)
+        ->buildAgentInstructions('customer', ['auto_reply_general_knowledge_enabled' => $general], 'ما عاصمة تركيا؟', false);
+
+    expect($build(true))->toContain('فأجب عنه مباشرة وبثقة من معرفتك العامة')
+        ->toContain('فلا تخترعه ولا تخمّنه')
+        ->not->toContain('أو لم تجد جواباً موثوقاً بعد البحث')
+        ->and($build(false))->toContain('أجب فقط ضمن النطاقات')
+        ->toContain('أو لم تجد جواباً موثوقاً بعد البحث')
+        ->not->toContain('من معرفتك العامة. لا تعتذر');
+});
+
+it('answers general questions by default and saves the choice', function () {
+    $service = app(App\Services\WhatsApp\WhatsAppSettingsService::class);
+    expect($service->getAutoReplySettings()['auto_reply_general_knowledge_enabled'])->toBeTrue();
+
+    $service->updateSettings(['auto_reply_general_knowledge_enabled' => 'false']);
+    expect($service->getAutoReplySettings()['auto_reply_general_knowledge_enabled'])->toBeFalse();
+});

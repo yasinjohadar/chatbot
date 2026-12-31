@@ -43,6 +43,7 @@ interface WhatsAppSettings {
     auto_reply_history_messages: number;
     auto_reply_voice_enabled: boolean;
     auto_reply_images_enabled: boolean;
+    auto_reply_general_knowledge_enabled: boolean;
     auto_reply_files_enabled: boolean;
     auto_reply_code_file_min_lines: number;
     auto_reply_tech_effort: 'default' | 'low' | 'medium' | 'high';
@@ -635,6 +636,12 @@ export default function Settings({ settings, hasSearchKey, replyModels, defaultR
 
                                 {/* Web search */}
                                 <SectionCard icon="ri-global-line" title="البحث في الويب والمراجع">
+                                    <div className="col-md-12 mb-3">
+                                        {toggle('auto_reply_general_knowledge_enabled', <strong>الإجابة من معرفة الذكاء الاصطناعي عند عدم وجود جواب في معلوماتنا</strong>)}
+                                        <small className="text-muted">
+                                            في المحادثات الخاصة: يجيب عن الأسئلة العامة بنفسه بدل الاعتذار. لا يخترع أسعاركم أو خدماتكم، بل يعرض التحويل لموظف. أوقفه ليجيب من معلوماتكم فقط.
+                                        </small>
+                                    </div>
                                     <div className="col-md-12 mb-3">
                                         {toggle('auto_reply_web_search_enabled', <strong>السماح بالبحث في الويب عند عدم كفاية المعرفة الداخلية</strong>)}
                                         <small className="text-muted">يُذكر رابط المصدر في آخر الرد. مع OpenAI / Anthropic / Gemini يُستخدم البحث المدمج لدى المزود.</small>

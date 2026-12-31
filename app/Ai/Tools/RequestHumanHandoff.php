@@ -19,6 +19,7 @@ class RequestHumanHandoff implements Tool
         private ?WhatsAppChat $chat,
         private int $maxHours,
         private ToolActivity $activity,
+        private bool $canAnswerGenerally = false,
     ) {}
 
     public function name(): string
@@ -28,7 +29,9 @@ class RequestHumanHandoff implements Tool
 
     public function description(): Stringable|string
     {
-        return 'Transfer the conversation to a human staff member. Use when the user asks for a person, when no reliable answer was found, or for account/administrative requests.';
+        return 'Transfer the conversation to a human staff member. '.($this->canAnswerGenerally
+            ? 'Use only when the user asks for a person or accepts your offer to transfer, or for account/administrative requests. Never use it just because the knowledge base has no answer.'
+            : 'Use when the user asks for a person, when no reliable answer was found, or for account/administrative requests.');
     }
 
     public function handle(Request $request): Stringable|string

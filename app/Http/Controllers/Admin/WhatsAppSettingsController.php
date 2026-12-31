@@ -55,7 +55,7 @@ class WhatsAppSettingsController extends Controller
                     'auto_reply_private_enabled', 'auto_reply_groups_enabled', 'auto_reply_web_search_enabled',
                     'auto_reply_tech_system_prompt', 'auto_reply_search_provider', 'auto_reply_handoff_message',
                     'auto_reply_staff_pause_minutes', 'auto_reply_handoff_max_hours', 'auto_reply_history_messages',
-                    'auto_reply_voice_enabled', 'auto_reply_images_enabled', 'auto_reply_files_enabled',
+                    'auto_reply_general_knowledge_enabled', 'auto_reply_voice_enabled', 'auto_reply_images_enabled', 'auto_reply_files_enabled',
                     'auto_reply_code_file_min_lines', 'auto_reply_tech_effort', 'auto_reply_approved_min_score',
                     'auto_reply_welcome_enabled', 'auto_reply_welcome_message', 'auto_reply_welcome_after_days',
                     'auto_reply_menu_enabled', 'auto_reply_hours_enabled', 'auto_reply_hours', 'auto_reply_hours_timezone',
@@ -201,6 +201,7 @@ class WhatsAppSettingsController extends Controller
             'auto_reply_history_messages' => 'nullable|integer|min:0|max:40',
             'auto_reply_voice_enabled' => 'nullable',
             'auto_reply_images_enabled' => 'nullable',
+            'auto_reply_general_knowledge_enabled' => 'nullable',
             'auto_reply_files_enabled' => 'nullable',
             'auto_reply_code_file_min_lines' => 'nullable|integer|min:5|max:200',
             'auto_reply_approved_min_score' => 'nullable|numeric|min:0.5|max:0.99',
@@ -242,7 +243,7 @@ class WhatsAppSettingsController extends Controller
             $validated['auto_reply'] = $request->boolean('auto_reply') ? '1' : '0';
             $validated['auto_reply_use_ai'] = $request->boolean('auto_reply_use_ai') ? '1' : '0';
             $validated['random_delay_enabled'] = $request->boolean('random_delay_enabled') ? '1' : '0';
-            foreach (['auto_reply_private_enabled', 'auto_reply_groups_enabled', 'auto_reply_web_search_enabled', 'auto_reply_voice_enabled', 'auto_reply_images_enabled', 'auto_reply_files_enabled',
+            foreach (['auto_reply_private_enabled', 'auto_reply_general_knowledge_enabled', 'auto_reply_groups_enabled', 'auto_reply_web_search_enabled', 'auto_reply_voice_enabled', 'auto_reply_images_enabled', 'auto_reply_files_enabled',
                 'auto_reply_welcome_enabled', 'auto_reply_menu_enabled', 'auto_reply_hours_enabled', 'auto_reply_followup_enabled'] as $flag) {
                 $validated[$flag] = $request->boolean($flag) ? '1' : '0';
             }

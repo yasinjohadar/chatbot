@@ -58,7 +58,7 @@ class AssistantRunner
         ];
         if ($mode === self::MODE_CUSTOMER) {
             $tools[] = new GetMarketingFacts($activity);
-            $tools[] = new RequestHumanHandoff($chat, (int) ($settings['auto_reply_handoff_max_hours'] ?? 24), $activity);
+            $tools[] = new RequestHumanHandoff($chat, (int) ($settings['auto_reply_handoff_max_hours'] ?? 24), $activity, (bool) ($settings['auto_reply_general_knowledge_enabled'] ?? true));
             $tools[] = new SaveLead($chat, $activity);
         }
 

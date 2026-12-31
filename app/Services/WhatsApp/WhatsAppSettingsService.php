@@ -64,6 +64,8 @@ class WhatsAppSettingsService
         'auto_reply_private_enabled' => 'true',
         'auto_reply_groups_enabled' => 'false',
         'auto_reply_allowed_groups' => '',
+        // Private chats: questions our knowledge does not cover are answered by the model itself.
+        'auto_reply_general_knowledge_enabled' => 'true',
         'auto_reply_web_search_enabled' => 'true',
         'auto_reply_customer_web_domains' => '',
         'auto_reply_tech_web_domains' => '',
@@ -109,6 +111,7 @@ class WhatsAppSettingsService
             'auto_reply_private_enabled' => filter_var($get('auto_reply_private_enabled'), FILTER_VALIDATE_BOOLEAN),
             'auto_reply_groups_enabled' => filter_var($get('auto_reply_groups_enabled'), FILTER_VALIDATE_BOOLEAN),
             'auto_reply_allowed_groups' => $list('auto_reply_allowed_groups'),
+            'auto_reply_general_knowledge_enabled' => filter_var($get('auto_reply_general_knowledge_enabled'), FILTER_VALIDATE_BOOLEAN),
             'auto_reply_web_search_enabled' => filter_var($get('auto_reply_web_search_enabled'), FILTER_VALIDATE_BOOLEAN),
             'auto_reply_customer_web_domains' => $list('auto_reply_customer_web_domains'),
             'auto_reply_tech_web_domains' => $list('auto_reply_tech_web_domains'),
