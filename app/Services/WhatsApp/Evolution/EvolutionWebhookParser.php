@@ -121,11 +121,10 @@ class EvolutionWebhookParser
                 }
             } else {
                 // Private chat: the conversation is the other person (also when we sent the message).
-                // remoteJidAlt carries the phone JID when remoteJid is a LID.
-                $chatJid = $this->resolveSenderJid(
-                    array_intersect_key($key, array_flip(['remoteJidAlt', 'remoteJid'])),
-                    [],
-                );
+                // WhatsApp gives a phone JID and a hidden id (LID), in either order: keep the phone.
+                $jids = array_intersect_key($key, array_flip(['remoteJidAlt', 'remoteJid']));
+                $phones = array_filter($jids, fn ($jid) => is_string($jid) && WhatsAppRecipientNormalizer::isValidIndividualJid(trim($jid)));
+                $chatJid = $this->resolveSenderJid($phones ?: $jids, []);
                 $from = $fromMe ? '' : $chatJid;
                 if ($chatJid === '') {
                     continue;

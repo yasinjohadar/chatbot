@@ -581,7 +581,16 @@ class WhatsAppAutoReplyService
         $digits = fn (string $value) => ltrim(preg_replace('/\D+/', '', $value) ?? '', '0');
         $allowed = array_filter(array_map($digits, preg_split('/[,;\n]+/', $testPhones) ?: []));
 
-        return $allowed === [] || in_array($digits(explode(':', explode('@', (string) $message->sender_jid)[0])[0]), $allowed, true);
+        if ($allowed === []) {
+            return true;
+        }
+
+        // In groups the sender may be a hidden id (LID), with the phone in one of these fields.
+        $key = (array) data_get($message->payload, 'provider_payload.key', []);
+        $jids = [$message->sender_jid, $key['participant'] ?? null, $key['participantAlt'] ?? null];
+        $senders = array_map(fn ($jid) => $digits(explode(':', explode('@', is_string($jid) ? $jid : '')[0])[0]), $jids);
+
+        return array_intersect($senders, $allowed) !== [];
     }
 
     private function isTooOld(WhatsAppMessage $message): bool

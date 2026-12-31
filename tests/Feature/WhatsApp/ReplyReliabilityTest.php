@@ -199,6 +199,26 @@ it('answers only the test number while one is set', function () {
     Queue::assertPushed(ProcessWhatsAppAutoReplyJob::class, 2);
 });
 
+it('recognises a customer by phone wherever WhatsApp puts the hidden id', function (array $key) {
+    app(WhatsAppSettingsService::class)->updateSettings(['auto_reply_test_phone' => '+963944444444']);
+    WhatsAppAssistant::fake(['جواب']);
+
+    $event = WhatsAppWebhookEvent::create(['event_id' => uniqid('e', true), 'payload' => ['event' => 'messages.upsert', 'instance' => 'support', 'data' => [
+        'key' => [...$key, 'fromMe' => false, 'id' => 'LID1'], 'pushName' => 'Omar',
+        'message' => ['conversation' => 'سؤال؟'], 'messageTimestamp' => now()->getTimestamp(),
+    ]]]);
+    (new ProcessWhatsAppWebhookEventJob($event))->handle(app(WebhookParser::class), app(WhatsAppAutoReplyService::class));
+
+    $message = WhatsAppMessage::firstWhere('meta_message_id', 'LID1');
+    expect($message->chat->chat_jid)->toBe('963944444444@s.whatsapp.net');
+    answerNow((string) $message->chat_id);
+    expect(deliveredReplies())->toBe(['جواب']);
+    Http::assertSent(fn ($r) => str_contains($r->url(), '/message/sendText/') && $r['number'] === '963944444444@s.whatsapp.net');
+})->with([
+    'hidden id in remoteJidAlt' => [['remoteJid' => '963944444444@s.whatsapp.net', 'remoteJidAlt' => '123456789012345@lid', 'addressingMode' => 'pn']],
+    'hidden id in remoteJid' => [['remoteJid' => '123456789012345@lid', 'remoteJidAlt' => '963944444444@s.whatsapp.net', 'addressingMode' => 'lid']],
+]);
+
 it('queues parallel sends one gap after another instead of failing on the lock', function () {
     Sleep::fake();
     app(WhatsAppSettingsService::class)->updateSettings(['delay_between_messages' => '8', 'random_delay_enabled' => 'false']);

@@ -27,8 +27,8 @@ return [
         ['name' => 'Gemini 2.0 Flash Lite', 'model_key' => 'gemini-2.0-flash-lite', 'capabilities' => ['text', 'chat']],
     ],
     'groq' => [
-        ['name' => 'Llama 3.3 70B', 'model_key' => 'llama-3.3-70b-versatile', 'capabilities' => ['text', 'chat', 'structured']],
-        ['name' => 'Llama 3.1 8B', 'model_key' => 'llama-3.1-8b-instant', 'capabilities' => ['text', 'chat']],
+        ['name' => 'GPT-OSS 120B', 'model_key' => 'openai/gpt-oss-120b', 'capabilities' => ['text', 'chat', 'structured']],
+        ['name' => 'GPT-OSS 20B', 'model_key' => 'openai/gpt-oss-20b', 'capabilities' => ['text', 'chat']],
     ],
     'openrouter' => [
         ['name' => 'OpenRouter Auto', 'model_key' => 'openrouter/auto', 'capabilities' => ['text', 'chat']],
