@@ -27,6 +27,11 @@ x-app: &app
     # First admin account (created once by ProductionSeeder; password never reset afterwards).
     ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@admin.com}
     ADMIN_PASSWORD: ${SERVICE_PASSWORD_ADMIN}
+    # Demo admin account, pre-filled only at /login?demo=<SERVICE_PASSWORD_DEMOKEY>.
+    # Set LOGIN_DEMO_AUTOFILL=false and redeploy to turn it off and deactivate the account.
+    LOGIN_DEMO_AUTOFILL: ${LOGIN_DEMO_AUTOFILL:-true}
+    LOGIN_DEMO_PASSWORD: ${SERVICE_PASSWORD_DEMO}
+    LOGIN_DEMO_KEY: ${SERVICE_PASSWORD_DEMOKEY}
     APP_LOCALE: ${APP_LOCALE:-ar}
     APP_FALLBACK_LOCALE: ${APP_FALLBACK_LOCALE:-en}
 

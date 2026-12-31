@@ -23,6 +23,7 @@ Coolify يولّد هذه القيم عند أول Deploy ويحفظها بين 
 | `SERVICE_USER_MYSQL` / `SERVICE_PASSWORD_MYSQL` / `SERVICE_PASSWORD_MYSQLROOT` | MySQL |
 | `SERVICE_PASSWORD_REDIS` | Redis |
 | `SERVICE_PASSWORD_ADMIN` | **كلمة مرور حساب المدير** (`admin@admin.com` أو قيمة `ADMIN_EMAIL`) |
+| `SERVICE_PASSWORD_DEMO` / `SERVICE_PASSWORD_DEMOKEY` | كلمة مرور الحساب التجريبي / مفتاح رابط التعبئة السريعة `/login?demo=المفتاح` |
 
 `ProductionSeeder` يعمل بعد كل migrate دون أي ضرر عند تكراره:
 - يزامن الصلاحيات والأدوار.
@@ -43,6 +44,7 @@ Coolify يولّد هذه القيم عند أول Deploy ويحفظها بين 
 - **تغيير القيم المولّدة بعد أول نشر:** لا تغيّر كلمة مرور MySQL من Coolify بعد إنشاء القاعدة، لأن MySQL يقرأها فقط عند أول تشغيل على Volume فارغ.
 - **المفتاح `APP_KEY`:** لا تغيّره بعد التشغيل، وإلا تتعطل البيانات المشفّرة (إعدادات التخزين، كلمات المرور المحفوظة، الجلسات).
 - **النسخ الاحتياطي:** يستخدم `mysqldump`، وإن فشل يستعمل طريقة PHP تلقائياً. الملفات في `storage/` داخل الـ Volume.
+- **إيقاف الحساب التجريبي:** أضف `LOGIN_DEMO_AUTOFILL=false` ثم Redeploy؛ تختفي التعبئة ويُعطَّل الحساب. من يملك الرابط يدخل كمدير، فلا تشاركه.
 - **إيقاف الـ seed التلقائي:** أضف `AUTORUN_PRODUCTION_SEED=false`.
 - **تطوير محلي على Windows:** Horizon يحتاج `pcntl` غير المتوفر على Windows، فـ `composer dev` يبقى على `queue:listen`. عند `composer install` محلياً:
   ```bash

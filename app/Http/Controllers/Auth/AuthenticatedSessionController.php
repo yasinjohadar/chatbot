@@ -16,11 +16,11 @@ class AuthenticatedSessionController extends Controller
     /**
      * Display the login view.
      */
-    public function create(): Response
+    public function create(Request $request): Response
     {
         return Inertia::render('Auth/Login', [
             'devLogin' => app()->environment('local'),
-            'demo' => DemoLogin::credentials(),
+            'demo' => DemoLogin::credentialsFor($request->query('demo')),
         ]);
     }
 

@@ -6,7 +6,7 @@ import { cx } from '@/lib/format';
 interface Props {
     /** One-click admin login, APP_ENV=local only. */
     devLogin: boolean;
-    /** Demo account to pre-fill; null unless the server allows it (never in production). */
+    /** Demo account to pre-fill; null unless the server allows it (production: secret link only). */
     demo: { email: string; password: string } | null;
 }
 
